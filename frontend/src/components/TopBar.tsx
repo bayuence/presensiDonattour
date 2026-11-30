@@ -472,7 +472,7 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
       const response = await fetch(`/api/shift-change-requests/${requestId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: action }),
+        body: JSON.stringify({ status: action, approvedBy: user?.name || 'Admin' }),
       });
 
       const result = await response.json();
@@ -526,7 +526,7 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
       const response = await fetch(`/api/leave-requests/${requestId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: action }),
+        body: JSON.stringify({ status: action, approvedBy: user?.name || 'Admin' }),
       });
       const result = await response.json();
       if (result.success) {

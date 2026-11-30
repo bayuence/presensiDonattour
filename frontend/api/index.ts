@@ -2219,10 +2219,21 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
     ]);
 
     await ensureOvertimeTable();
+    await ensureLeaveRequestTable();
     const dateListSql = days.map(d => `'${d}'`).join(',');
-    const overtimeRecords = (dateListSql.length > 0 ? await prisma.$queryRawUnsafe(
-      `SELECT "userId", "date", "note", "status", "durationMinutes", "checkOutTime" FROM "Overtime" WHERE "date" IN (${dateListSql})`
-    ).catch(() => []) : []) as any[];
+    const [overtimeRecords, approvedLeaves] = await Promise.all([
+      (dateListSql.length > 0 ? prisma.$queryRawUnsafe(
+        `SELECT "userId", "date", "note", "status", "durationMinutes", "checkOutTime" FROM "Overtime" WHERE "date" IN (${dateListSql})`
+      ).catch(() => []) : Promise.resolve([])) as Promise<any[]>,
+      (dateListSql.length > 0 ? prisma.$queryRawUnsafe(
+        `SELECT "userId", "requestDate" FROM "LeaveRequest" WHERE "status" = 'approved' AND "requestDate" IN (${dateListSql})`
+      ).catch(() => []) : Promise.resolve([])) as Promise<any[]>,
+    ]);
+
+    const approvedLeaveMap: Record<string, boolean> = {};
+    for (const lv of approvedLeaves) {
+      approvedLeaveMap[`${lv.userId}_${lv.requestDate}`] = true;
+    }
 
     const overtimeMap: Record<string, { status: string; note: string | null; durationMinutes?: number; checkOutTime?: string }> = {};
     for (const ot of overtimeRecords) {
@@ -2323,6 +2334,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
           Boolean(shift.description && shift.description.toUpperCase().includes('EVENT'))
         ) : false;
 
+        const isApprovedLeave = Boolean(approvedLeaveMap[`${u.id}_${dateStr}`]);
         const isBeforeJoin = dateStr < userCreatedDateStr;
         const isFuture = dateStr > todayWibStr;
         const isToday = dateStr === todayWibStr;
@@ -2343,8 +2355,14 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
         let status: 'present' | 'off' | 'absent' | 'unscheduled' | 'upcoming' | 'no_out' = 'unscheduled';
         let statusText = 'Belum Ada Jadwal';
 
+        // KASUS 0: IZIN YANG SUDAH DISETUJUI ADMIN (hanya yang status === 'approved')
+        if (isApprovedLeave && !att.in) {
+          status = 'off';
+          statusText = 'IZIN';
+          totalOff++;
+        }
         // KASUS 1: KARYAWAN BELUM MASUK ATAU BELUM ADA JADWAL
-        if (isBeforeJoin) {
+        else if (isBeforeJoin) {
           status = 'unscheduled';
           statusText = 'Belum Masuk';
           totalUnscheduled++;
@@ -3253,44 +3271,48 @@ const ensureLeaveRequestTable = async () => {
       "photo" TEXT NOT NULL,
       "status" TEXT NOT NULL DEFAULT 'pending',
       "adminNote" TEXT,
+      "approvedBy" TEXT,
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "LeaveRequest_pkey" PRIMARY KEY ("id")
     );
   `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "LeaveRequest" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT;
+  `).catch(() => {});
   leaveTableInitialized = true;
 };
 
-// GET /api/leave-requests?userId=...&status=...
+// GET /api/leave-requests?userId=...&status=...&includePhoto=false
 app.get('/api/leave-requests', async (req, res) => {
-  const { userId, status } = req.query;
+  const { userId, status, includePhoto } = req.query;
   try {
     await ensureLeaveRequestTable();
+    const cols = includePhoto === 'false'
+      ? `"id", "userId", "requestDate", "reason", "status", "adminNote", "approvedBy", "createdAt", "updatedAt"`
+      : `*`;
 
     let rows: any[] = [];
     if (userId && status) {
-      rows = await prisma.$queryRaw`
-        SELECT * FROM "LeaveRequest"
-        WHERE "userId" = ${String(userId)} AND "status" = ${String(status)}
-        ORDER BY "createdAt" DESC
-      `;
+      rows = await prisma.$queryRawUnsafe(
+        `SELECT ${cols} FROM "LeaveRequest" WHERE "userId" = $1 AND "status" = $2 ORDER BY "createdAt" DESC`,
+        String(userId),
+        String(status)
+      );
     } else if (userId) {
-      rows = await prisma.$queryRaw`
-        SELECT * FROM "LeaveRequest"
-        WHERE "userId" = ${String(userId)}
-        ORDER BY "createdAt" DESC
-      `;
+      rows = await prisma.$queryRawUnsafe(
+        `SELECT ${cols} FROM "LeaveRequest" WHERE "userId" = $1 ORDER BY "createdAt" DESC`,
+        String(userId)
+      );
     } else if (status) {
-      rows = await prisma.$queryRaw`
-        SELECT * FROM "LeaveRequest"
-        WHERE "status" = ${String(status)}
-        ORDER BY "createdAt" DESC
-      `;
+      rows = await prisma.$queryRawUnsafe(
+        `SELECT ${cols} FROM "LeaveRequest" WHERE "status" = $1 ORDER BY "createdAt" DESC`,
+        String(status)
+      );
     } else {
-      rows = await prisma.$queryRaw`
-        SELECT * FROM "LeaveRequest"
-        ORDER BY "createdAt" DESC
-      `;
+      rows = await prisma.$queryRawUnsafe(
+        `SELECT ${cols} FROM "LeaveRequest" ORDER BY "createdAt" DESC`
+      );
     }
 
     const userIds = [...new Set(rows.map((r) => r.userId))];
@@ -3318,6 +3340,32 @@ app.get('/api/leave-requests', async (req, res) => {
   } catch (error) {
     console.error('Error fetching leave requests:', error);
     res.status(500).json({ success: false, error: 'Gagal memuat pengajuan izin' });
+  }
+});
+
+// GET /api/leave-requests/:id/photo — Tampilkan foto bukti izin sebagai gambar (untuk link di Google Sheet)
+app.get('/api/leave-requests/:id/photo', async (req, res) => {
+  const { id } = req.params;
+  try {
+    await ensureLeaveRequestTable();
+    const rows = (await prisma.$queryRaw`
+      SELECT "photo" FROM "LeaveRequest" WHERE "id" = ${String(id)} LIMIT 1
+    `) as any[];
+    const photoStr: string = rows[0]?.photo || '';
+    if (!photoStr) return res.status(404).send('Foto bukti tidak ditemukan');
+
+    const match = photoStr.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (match) {
+      const mime = match[1];
+      const buf = Buffer.from(match[2], 'base64');
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buf);
+    }
+    return res.redirect(photoStr);
+  } catch (error) {
+    console.error('Error serving leave photo:', error);
+    res.status(500).send('Gagal memuat foto');
   }
 });
 
@@ -3381,6 +3429,7 @@ app.post('/api/leave-requests', async (req, res) => {
       }).catch((err) => console.error('Fonnte leave notify error:', err));
     }
 
+    notifyPresensiGoogleSheet();
     res.json({
       success: true,
       request: {
@@ -3405,7 +3454,7 @@ app.post('/api/leave-requests', async (req, res) => {
 // PATCH /api/leave-requests/:id — Admin setujui / tolak pengajuan izin
 app.patch('/api/leave-requests/:id', async (req, res) => {
   const { id } = req.params;
-  const { status, adminNote } = req.body;
+  const { status, adminNote, approvedBy } = req.body;
 
   if (!status || !['approved', 'rejected'].includes(status)) {
     return res.status(400).json({ success: false, error: 'Status tidak valid' });
@@ -3417,7 +3466,10 @@ app.patch('/api/leave-requests/:id', async (req, res) => {
 
     await prisma.$executeRaw`
       UPDATE "LeaveRequest"
-      SET "status" = ${String(status)}, "adminNote" = ${adminNote ? String(adminNote) : null}, "updatedAt" = ${now}
+      SET "status" = ${String(status)},
+          "adminNote" = ${adminNote ? String(adminNote) : null},
+          "approvedBy" = ${approvedBy ? String(approvedBy) : null},
+          "updatedAt" = ${now}
       WHERE "id" = ${String(id)}
     `;
 
@@ -3478,13 +3530,28 @@ app.patch('/api/leave-requests/:id', async (req, res) => {
               },
             });
           }
-          invalidateCache('schedules:');
-          invalidateCache('reports:');
-          invalidateCache('shifts:');
         }
+      }
+    } else if (status === 'rejected') {
+      // Jika ditolak, hapus jadwal IZIN (bila sebelumnya sempat disetujui) agar wajib masuk / tercatat Tidak Hadir
+      const rows = (await prisma.$queryRaw`
+        SELECT * FROM "LeaveRequest" WHERE "id" = ${String(id)} LIMIT 1
+      `) as any[];
+      const leaveReq = rows[0];
+      if (leaveReq) {
+        await prisma.schedule.deleteMany({
+          where: {
+            userId: leaveReq.userId,
+            date: leaveReq.requestDate,
+            shift: { name: { contains: 'IZIN', mode: 'insensitive' } },
+          },
+        }).catch(() => {});
       }
     }
 
+    invalidateCache('schedules:');
+    invalidateCache('reports:');
+    invalidateCache('shifts:');
     notifyPresensiGoogleSheet();
     res.json({ success: true });
   } catch (error) {
@@ -3498,9 +3565,24 @@ app.delete('/api/leave-requests/:id', async (req, res) => {
   const { id } = req.params;
   try {
     await ensureLeaveRequestTable();
+    const rows = (await prisma.$queryRaw`
+      SELECT * FROM "LeaveRequest" WHERE "id" = ${String(id)} LIMIT 1
+    `) as any[];
+    const leaveReq = rows[0];
     await prisma.$executeRaw`
       DELETE FROM "LeaveRequest" WHERE "id" = ${String(id)}
     `;
+    if (leaveReq) {
+      await prisma.schedule.deleteMany({
+        where: {
+          userId: leaveReq.userId,
+          date: leaveReq.requestDate,
+          shift: { name: { contains: 'IZIN', mode: 'insensitive' } },
+        },
+      }).catch(() => {});
+    }
+    invalidateCache('schedules:');
+    invalidateCache('reports:');
     notifyPresensiGoogleSheet();
     res.json({ success: true });
   } catch (error) {

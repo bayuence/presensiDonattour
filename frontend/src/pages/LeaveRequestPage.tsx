@@ -291,6 +291,9 @@ const LeaveRequestPage = () => {
               {fmtDate(requestDate)}
             </p>
           )}
+          <p className="text-[11px] text-gray-400 mt-1 px-1">
+            Bebas pilih tanggal apa saja (termasuk tanggal yang sudah lewat).
+          </p>
         </div>
 
         {/* Keterangan */}

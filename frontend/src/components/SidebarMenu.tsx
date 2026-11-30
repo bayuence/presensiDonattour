@@ -333,7 +333,7 @@ const SidebarMenu = ({ isOpen, onClose }: SidebarMenuProps) => {
                   <ChevronRight size={16} className="text-gray-300" />
                 </Link>
 
-                {/* 6. Penerimaan Izin */}
+                {/* 6. Kelola Izin */}
                 <Link 
                   to="/admin/leave-requests" 
                   onClick={onClose}
@@ -343,7 +343,7 @@ const SidebarMenu = ({ isOpen, onClose }: SidebarMenuProps) => {
                     <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600 group-hover:bg-amber-100 transition-colors">
                       <FileText size={18} />
                     </div>
-                    <span>Penerimaan Izin</span>
+                    <span>Kelola Izin</span>
                   </div>
                   <ChevronRight size={16} className="text-gray-300" />
                 </Link>

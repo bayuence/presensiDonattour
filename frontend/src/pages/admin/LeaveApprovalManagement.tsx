@@ -73,7 +73,7 @@ const LeaveApprovalManagement = () => {
       const res = await fetch(`/api/leave-requests/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, approvedBy: user?.name || 'Admin' }),
       });
       const data = await res.json();
       if (data.success) {

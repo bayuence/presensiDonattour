@@ -17,6 +17,7 @@ const API_BASE_URL   = 'https://presensidonattour.vercel.app';
 const SHEET_REKAP    = 'Rekap Presensi';
 const SHEET_RINGKASAN = 'Rekap Telat & Lembur';
 const SHEET_RIWAYAT  = 'Riwayat Presensi';
+const SHEET_IZIN     = 'Riwayat Izin';
 
 const BULAN_INDO = [
   'Januari','Februari','Maret','April','Mei','Juni',
@@ -222,6 +223,11 @@ function syncPresensi() {
   PropertiesService.getScriptProperties().setProperty('PRESENSI_USERS', JSON.stringify(Object.values(userMap)));
 
   writeRiwayatSheet(ss, records);
+
+  // Sync Sheet Izin (Riwayat Izin)
+  const leaveData = fetchLeaveData();
+  writeIzinSheet(ss, leaveData);
+
   renderFromRiwayat(monthIdx);
 }
 
@@ -485,20 +491,51 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
     return;
   }
 
-  // Bangun array data: batch write lebih cepat
-  const dataArr = users.map((u, idx) => {
-    const row = [idx + 1, u.nama, u.divisi];
+  // Bangun array data + warna + daftar sel yang harus di-merge (Tidak Hadir / OFF / Izin)
+  const statusMerges = []; // { row, col, vAlign }
+  const bgGrid = [];
+  const fgGrid = [];
+  const fwGrid = [];
 
-    period.dates.forEach(d => {
+  const dataArr = users.map((u, idx) => {
+    const rowNum = DATA_ROW_START + idx;
+    const zebraBg = idx % 2 === 0 ? '#ffffff' : '#f0f4ff';
+    const row = [idx + 1, u.nama, u.divisi];
+    const bgs = [zebraBg, zebraBg, zebraBg];
+    const fgs = ['#0f172a', '#0f172a', '#0f172a'];
+    const fws = ['normal', 'normal', 'normal'];
+
+    period.dates.forEach((d, di) => {
+      const colStart = COL_DATE_START + di * COLS_PER_DATE;
       const rec = u.byDate[d.iso];
-      if (!rec) { row.push('', '', ''); return; }
+      if (!rec) {
+        row.push('', '', '');
+        bgs.push(zebraBg, zebraBg, zebraBg);
+        fgs.push('#0f172a', '#0f172a', '#0f172a');
+        fws.push('normal', 'normal', 'normal');
+        return;
+      }
 
       const inTime  = cleanTime(rec.checkIn);
       const outTime = cleanTime(rec.checkOut);
 
       if (!inTime) {
-        // Tidak ada jam masuk → tampilkan status saja di kolom IN
-        row.push(rec.status || '', '', '');
+        // Tidak ada jam masuk (Tidak Hadir / OFF / IZIN / Cuti / Sakit) → merge IN, OUT, Lembur!
+        const stText = rec.status || '';
+        const stLow  = stText.toLowerCase();
+        let stBg = zebraBg, stFg = '#334155';
+        if (stLow.includes('tidak') || stLow.includes('alpha')) {
+          stBg = '#fee2e2'; stFg = '#b91c1c';
+        } else if (stLow.includes('off') || stLow.includes('libur')) {
+          stBg = '#dcfce7'; stFg = '#15803d';
+        } else if (stLow.includes('izin') || stLow.includes('cuti') || stLow.includes('sakit')) {
+          stBg = '#fef3c7'; stFg = '#b45309';
+        }
+        row.push(stText, '', '');
+        bgs.push(stBg, stBg, stBg);
+        fgs.push(stFg, stFg, stFg);
+        fws.push('bold', 'bold', 'bold');
+        statusMerges.push({ row: rowNum, col: colStart });
         return;
       }
 
@@ -514,6 +551,9 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       const lemTxt = (rec.isOvertime && rec.overtimeSeconds > 0) ? '🔥 ' + fmtDetik(rec.overtimeSeconds) : '';
 
       row.push(inTxt, outTxt, lemTxt);
+      bgs.push(zebraBg, zebraBg, zebraBg);
+      fgs.push('#0f172a', '#0f172a', '#0f172a');
+      fws.push('normal', 'normal', lemTxt ? 'bold' : 'normal');
     });
 
     // Kolom ringkasan: Hadir(jumlah, total) | Telat(jumlah, total) | Lembur(jumlah, total) | Alpha(jumlah) | Izin(jumlah)
@@ -523,22 +563,33 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       u.lembur, fmtDetik(u.lemburDetik),
       u.alpha,  u.izin
     );
+    for (let s = 0; s < SUMMARY_COL_COUNT; s++) {
+      bgs.push(zebraBg); fgs.push('#0f172a'); fws.push('normal');
+    }
+    bgGrid.push(bgs);
+    fgGrid.push(fgs);
+    fwGrid.push(fws);
     return row;
   });
 
-  // Tulis semua data sekaligus (batch)
-  sheet.getRange(DATA_ROW_START, 1, dataArr.length, TOTAL_COLS - 1)
+  // Tulis semua data + warna sekaligus (batch)
+  const dataRange = sheet.getRange(DATA_ROW_START, 1, dataArr.length, TOTAL_COLS - 1);
+  dataRange
     .setValues(dataArr)
     .setVerticalAlignment('top')
     .setHorizontalAlignment('center')
-    .setWrap(true);
+    .setWrap(true)
+    .setBackgrounds(bgGrid)
+    .setFontColors(fgGrid)
+    .setFontWeights(fwGrid);
   sheet.getRange(DATA_ROW_START, 2, dataArr.length, 2).setHorizontalAlignment('left');
 
-  // ── Warna zebra untuk baris data ──
-  dataArr.forEach((r, i) => {
-    const rowNum = DATA_ROW_START + i;
-    const bg = i % 2 === 0 ? '#ffffff' : '#f0f4ff';
-    sheet.getRange(rowNum, 1, 1, TOTAL_COLS - 1).setBackground(bg);
+  // Merge 3 kolom (IN | OUT | Lembur) untuk status Tidak Hadir / OFF / Izin agar penuh & rata tengah
+  statusMerges.forEach(m => {
+    sheet.getRange(m.row, m.col, 1, COLS_PER_DATE)
+      .merge()
+      .setVerticalAlignment('middle')
+      .setHorizontalAlignment('center');
   });
 
   // ── Lebar kolom ──
@@ -645,4 +696,159 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
   sheet.setRowHeight(4, 34);
   sheet.setFrozenColumns(3);
   sheet.setFrozenRows(4);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Fetch data izin dari API
+// ═══════════════════════════════════════════════════════════════
+function fetchLeaveData() {
+  try {
+    const url = API_BASE_URL + '/api/leave-requests';
+    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) {
+      Logger.log('fetchLeaveData error: ' + res.getResponseCode());
+      return [];
+    }
+    const json = JSON.parse(res.getContentText());
+    return json.requests || json.data || [];
+  } catch (e) {
+    Logger.log('fetchLeaveData exception: ' + e);
+    return [];
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Sheet: Riwayat Izin
+// ═══════════════════════════════════════════════════════════════
+function writeIzinSheet(ss, leaveData) {
+  const sheet = getOrCreateSheet(ss, SHEET_IZIN);
+  sheet.clear();
+  sheet.setFrozenRows(0);
+  sheet.setFrozenColumns(0);
+  SpreadsheetApp.flush();
+
+  const TOTAL_COLS = 9;
+
+  // Expand columns if needed
+  const currentCols = sheet.getMaxColumns();
+  if (currentCols < TOTAL_COLS) {
+    sheet.insertColumnsAfter(currentCols, TOTAL_COLS - currentCols);
+  }
+
+  // ── Header utama ──
+  const headerRange = sheet.getRange(1, 1, 1, TOTAL_COLS);
+  headerRange.merge()
+    .setValue('RIWAYAT IZIN KARYAWAN')
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff')
+    .setFontWeight('bold')
+    .setFontSize(13)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(1, 36);
+
+  // ── Baris header kolom ──
+  const colHeaders = [
+    'No', 'Nama', 'Divisi', 'Tanggal Izin', 'Keterangan Izin',
+    'Status', 'Disetujui/Ditolak Oleh', 'Tanggal Diajukan', 'Bukti Foto'
+  ];
+  const colHeaderRange = sheet.getRange(2, 1, 1, TOTAL_COLS);
+  colHeaderRange.setValues([colHeaders])
+    .setBackground('#2d5986')
+    .setFontColor('#ffffff')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+  sheet.setRowHeight(2, 32);
+
+  if (!leaveData || leaveData.length === 0) {
+    sheet.getRange(3, 1).setValue('Belum ada data izin.');
+    sheet.setFrozenRows(2);
+    return;
+  }
+
+  // Sort: terbaru dulu
+  leaveData.sort((a, b) => {
+    const da = a.requestDate || a.createdAt || '';
+    const db = b.requestDate || b.createdAt || '';
+    return db.localeCompare(da);
+  });
+
+  const rows = leaveData.map((item, idx) => {
+    const nama   = (item.user && item.user.name) ? item.user.name : (item.userName || '-');
+    const divisi = (item.user && item.user.division && item.user.division.name)
+                    ? item.user.division.name
+                    : (item.divisi || '-');
+    const tglIzin    = item.requestDate || '-';
+    const keterangan = item.reason || '-';
+
+    let statusLabel = 'Menunggu';
+    let statusBg    = '#fef3c7'; // kuning
+    if (item.status === 'approved') { statusLabel = 'Disetujui'; statusBg = '#d1fae5'; }
+    if (item.status === 'rejected') { statusLabel = 'Ditolak';   statusBg = '#fee2e2'; }
+
+    const approvedBy  = item.approvedBy || '-';
+    const diajukanPad = item.createdAt ? item.createdAt.split('T')[0] : '-';
+    const photoUrl    = item.photo
+                          ? API_BASE_URL + '/api/leave-requests/' + item.id + '/photo'
+                          : '';
+
+    return { idx, nama, divisi, tglIzin, keterangan, statusLabel, statusBg, approvedBy, diajukanPad, photoUrl, id: item.id };
+  });
+
+  // Tulis baris data (kecuali kolom foto)
+  const dataValues = rows.map(r => [
+    r.idx + 1,
+    r.nama,
+    r.divisi,
+    r.tglIzin,
+    r.keterangan,
+    r.statusLabel,
+    r.approvedBy,
+    r.diajukanPad,
+    r.photoUrl ? 'Lihat Foto' : '-'
+  ]);
+
+  const dataRange = sheet.getRange(3, 1, rows.length, TOTAL_COLS);
+  dataRange.setValues(dataValues)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+
+  // Kolom keterangan & nama kiri
+  sheet.getRange(3, 2, rows.length, 1).setHorizontalAlignment('left');
+  sheet.getRange(3, 3, rows.length, 1).setHorizontalAlignment('left');
+  sheet.getRange(3, 5, rows.length, 1).setHorizontalAlignment('left');
+
+  // Warna status & hyperlink foto per baris
+  rows.forEach((r, i) => {
+    const rowNum = 3 + i;
+    // Status color
+    sheet.getRange(rowNum, 6).setBackground(r.statusBg).setFontWeight('bold');
+    // Foto hyperlink
+    if (r.photoUrl) {
+      sheet.getRange(rowNum, 9).setFormula(
+        '=HYPERLINK("' + r.photoUrl + '","Lihat Foto")'
+      ).setFontColor('#1d4ed8').setFontWeight('bold');
+    }
+    // Zebra
+    if (i % 2 !== 0) {
+      sheet.getRange(rowNum, 1, 1, TOTAL_COLS).setBackground('#f0f4ff');
+    }
+  });
+
+  // ── Lebar kolom ──
+  sheet.setColumnWidth(1, 40);   // No
+  sheet.setColumnWidth(2, 140);  // Nama
+  sheet.setColumnWidth(3, 110);  // Divisi
+  sheet.setColumnWidth(4, 110);  // Tgl Izin
+  sheet.setColumnWidth(5, 220);  // Keterangan
+  sheet.setColumnWidth(6, 90);   // Status
+  sheet.setColumnWidth(7, 150);  // Disetujui oleh
+  sheet.setColumnWidth(8, 110);  // Tgl Diajukan
+  sheet.setColumnWidth(9, 90);   // Foto
+
+  sheet.setFrozenRows(2);
+  Logger.log('writeIzinSheet selesai: ' + rows.length + ' baris');
 }
