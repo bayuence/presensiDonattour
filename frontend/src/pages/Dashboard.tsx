@@ -629,11 +629,6 @@ const Dashboard = () => {
     // Tanggal yang sudah lewat tidak dapat diajukan ganti shift
     if (dateStr < todayStr) return;
 
-    const entry = scheduleMap[dateStr];
-    
-    // Skip HANYA jika hari libur (OFF), tetap allow jika belum ada jadwal
-    if (entry && isOffShift(entry.shift)) return;
-
     setSelectedDate(dateStr);
     setNewShiftId('');
     setShowShiftModal(true);
@@ -880,7 +875,7 @@ const Dashboard = () => {
                   const isToday = dateStr === todayStr;
                   const isPast = dateStr < todayStr;
                   const off = entry && isOffShift(entry.shift);
-                  const isClickable = !isPast && !off;
+                  const isClickable = !isPast;
                   const colors = entry ? getShiftColor(entry.shift) : null;
                   const dayLogs = logsByDate[dateStr] || [];
                   const pastStatus = getPastAttendanceStatus(dateStr, todayStr, entry, dayLogs);
@@ -895,9 +890,7 @@ const Dashboard = () => {
                           ? `${dateStr} (${entry?.shift.name})\n▲ ${pastStatus.inTitle}\n▼ ${pastStatus.outTitle}${isPast ? '\n(Tanggal telah berlalu - Jadwal tidak dapat diubah)' : '\n(Hari ini - warna diperbarui otomatis)'}`
                           : isClickable
                             ? `${dateStr} (${entry ? entry.shift.name : 'Belum dijadwal'}) · Klik untuk ajukan ganti shift`
-                            : off
-                              ? `${dateStr} · Libur Kerja`
-                              : `${dateStr} · Belum dijadwalkan`)
+                            : `${dateStr} · Belum dijadwalkan`)
                       }
                       style={{
                         position: 'relative',
