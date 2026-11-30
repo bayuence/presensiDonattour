@@ -758,8 +758,10 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
                                   <span className="text-xs font-black text-gray-900 leading-snug truncate">
                                     {req.user?.name || 'Karyawan'}
                                   </span>
-                                  <span className="shrink-0 text-[10px] font-black bg-indigo-600 text-white px-2 py-0.5 rounded-md">
-                                    Izin · {reqDate}
+                                  <span className={`shrink-0 text-[10px] font-black text-white px-2 py-0.5 rounded-md ${
+                                    req.type === 'sakit' ? 'bg-sky-600' : 'bg-amber-600'
+                                  }`}>
+                                    {req.type === 'sakit' ? 'Sakit' : 'Izin'} · {reqDate}
                                   </span>
                                 </div>
                                 <p className="text-[10px] text-gray-500 font-medium mt-0.5">
