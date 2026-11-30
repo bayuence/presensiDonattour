@@ -8,6 +8,6 @@ Folder ini berisi Google Apps Script khusus untuk menyinkronkan data **Rekap Kon
 
 ## Cara Update / Pemasangan:
 1. Buka **Extensions → Apps Script** di Spreadsheet Anda.
-2. Ganti seluruh kode di `Kode.gs` dengan isi terbaru dari `appscript-konten/Code.gs`, lalu **Save**.
+2. Ganti seluruh kode di `Kode.gs` dengan isi terbaru dari `appscript-konten/Konten.gs`, lalu **Save**.
 3. Jalankan fungsi **`syncKonten`** sekali dari editor Apps Script untuk membuat ke-3 sheet tersebut.
 4. Klik **Terapkan → Kelola deployment → Edit (ikon pensil) → Versi baru → Terapkan** agar Web App menggunakan versi terbaru.

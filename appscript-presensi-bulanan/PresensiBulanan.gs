@@ -1,0 +1,546 @@
+/**
+ * Google Apps Script — Sinkronisasi Rekap Bulanan Presensi Donattour (3 Sheet Tetap)
+ * -----------------------------------------------------------------------------------
+ * Layout Rekap Presensi:
+ *   Baris 3 : No | Nama | Divisi | [←── 10 Nov ──→] | [←── 11 Nov ──→] | ...
+ *   Baris 4 :              IN  | OUT | Lembur   | IN  | OUT | Lembur  | ...
+ *   Baris 5+ : data per karyawan
+ *
+ * Setiap tanggal = 3 kolom (IN / OUT / Lembur), persis tampilan aplikasi.
+ * - "Riwayat Presensi"     = Master Data harian dari API (auto-sync via webhook)
+ * - "Rekap Presensi"       = Kalender per tanggal, 3 kol/hari (periode tgl 10 ~ 9)
+ * - "Rekap Telat & Lembur" = Ringkasan per karyawan
+ * - Tahun otomatis mengikuti tahun berjalan
+ */
+
+const API_BASE_URL   = 'https://presensidonattour.vercel.app';
+const SHEET_REKAP    = 'Rekap Presensi';
+const SHEET_RINGKASAN = 'Rekap Telat & Lembur';
+const SHEET_RIWAYAT  = 'Riwayat Presensi';
+
+const BULAN_INDO = [
+  'Januari','Februari','Maret','April','Mei','Juni',
+  'Juli','Agustus','September','Oktober','November','Desember'
+];
+const BULAN_SINGKAT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+
+// ═══════════════════════════════════════════════════════════════
+//  Webhook handlers
+// ═══════════════════════════════════════════════════════════════
+
+function doPost(e) {
+  try {
+    syncPresensi();
+    return ContentService.createTextOutput(JSON.stringify({ success: true }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, error: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doGet() {
+  syncPresensi();
+  return ContentService.createTextOutput('Sync Rekap Presensi Bulanan selesai!')
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  onEdit — ganti bulan di salah satu rekap → render ulang
+// ═══════════════════════════════════════════════════════════════
+
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sheetName = e.range.getSheet().getName();
+  const cell = e.range.getA1Notation();
+  if ((sheetName === SHEET_REKAP || sheetName === SHEET_RINGKASAN) && cell === 'B1') {
+    const val = String(e.range.getValue()).trim();
+    const idx = BULAN_INDO.findIndex(b => b.toLowerCase() === val.toLowerCase());
+    if (idx !== -1) renderFromRiwayat(idx);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Helpers
+// ═══════════════════════════════════════════════════════════════
+
+function getSelectedMonthIdx(ss, overrideIdx) {
+  if (overrideIdx !== undefined && overrideIdx !== null) return overrideIdx;
+  const sh = ss.getSheetByName(SHEET_REKAP);
+  if (sh) {
+    const v = String(sh.getRange('B1').getValue()).trim();
+    const i = BULAN_INDO.findIndex(b => b.toLowerCase() === v.toLowerCase());
+    if (i !== -1) return i;
+  }
+  return new Date().getMonth();
+}
+
+function getPeriodDates(year, monthIdx) {
+  const start = new Date(year, monthIdx, 10);
+  const end   = new Date(year, monthIdx + 1, 9);
+  const dates = [];
+  const cur = new Date(start);
+  while (cur <= end) {
+    const iso   = cur.getFullYear() + '-' + pad(cur.getMonth() + 1) + '-' + pad(cur.getDate());
+    const label = cur.getDate() + ' ' + BULAN_SINGKAT[cur.getMonth()];
+    dates.push({ iso, label });
+    cur.setDate(cur.getDate() + 1);
+  }
+  return { startIso: dates[0].iso, endIso: dates[dates.length - 1].iso, dates };
+}
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+/**
+ * Ambil HH:MM:SS dari string waktu API atau Date object Google Sheets.
+ * Nilai tidak valid ("Scan Out (0 Jam...)", "", "-", null) → return null.
+ */
+function cleanTime(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, 'Asia/Jakarta', 'HH:mm:ss');
+  }
+  const s = String(val).trim();
+  if (!s || s === '-' || s === 'null' || s === 'undefined') return null;
+  if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(s)) return s;
+  return null;
+}
+
+/** Format menit → "Xj Ym" */
+function fmtMenit(mnt) {
+  if (!mnt || mnt <= 0) return '';
+  const j = Math.floor(mnt / 60);
+  const m = mnt % 60;
+  return (j > 0 ? j + 'j ' : '') + m + 'm';
+}
+
+function getOrCreateSheet(ss, name) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  return sh;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Main sync: ambil API → Riwayat → Rekap
+// ═══════════════════════════════════════════════════════════════
+
+function syncPresensi() {
+  const ss       = SpreadsheetApp.getActiveSpreadsheet();
+  const year     = new Date().getFullYear();
+  const monthIdx = getSelectedMonthIdx(ss);
+  const curYm    = year + '-' + pad(monthIdx + 1);
+  const nd       = new Date(year, monthIdx + 1, 1);
+  const nextYm   = nd.getFullYear() + '-' + pad(nd.getMonth() + 1);
+
+  Logger.log('syncPresensi: ' + curYm + ' & ' + nextYm);
+
+  const [resCur, resNext] = UrlFetchApp.fetchAll([
+    { url: API_BASE_URL + '/api/reports/monthly-detail?month=' + curYm,  muteHttpExceptions: true },
+    { url: API_BASE_URL + '/api/reports/monthly-detail?month=' + nextYm, muteHttpExceptions: true }
+  ]);
+
+  let jCur = {}, jNext = {};
+  try { jCur  = JSON.parse(resCur.getContentText());  } catch(e) {}
+  try { jNext = JSON.parse(resNext.getContentText()); } catch(e) {}
+
+  Logger.log('API users: ' + ((jCur.users || []).length) + ' + ' + ((jNext.users || []).length));
+
+  const userMap = {};
+  const records = [];
+
+  [jCur, jNext].forEach(json => {
+    (json.users || []).forEach(item => {
+      const u   = item.user || {};
+      const uid = u.id || u.userId || u.name;
+      if (!uid) return;
+      if (!userMap[uid]) userMap[uid] = { userId: uid, nama: u.name || '-', divisi: (u.division && u.division.name) || '-' };
+
+      Object.keys(item.dailyData || {}).forEach(dateKey => {
+        const d = item.dailyData[dateKey];
+        if (!d || d.status === 'upcoming' || d.status === 'unscheduled') return;
+        const lateMin = d.isLate && d.diffSeconds
+          ? Math.max(1, Math.round(Math.abs(d.diffSeconds) / 60)) : 0;
+        const otMin   = d.isOvertime && d.outDiffSeconds
+          ? Math.max(0, Math.round(Math.abs(d.outDiffSeconds) / 60)) : 0;
+        records.push({
+          tanggal: dateKey,
+          userId:  uid,
+          nama:    userMap[uid].nama,
+          divisi:  userMap[uid].divisi,
+          status:  d.statusText || d.status || '-',
+          checkIn:        d.inTime        || '',
+          checkOut:       d.actualOutTime || d.outTime || '',
+          diffText:       d.diffText      || '',
+          outDiffText:    d.outDiffText   || '',
+          lateMinutes:    lateMin,
+          isOvertime:     Boolean(d.isOvertime),
+          overtimeMinutes: otMin,
+          note:           d.overtimeNote || ''
+        });
+      });
+    });
+  });
+
+  Logger.log('Total records: ' + records.length);
+  PropertiesService.getScriptProperties().setProperty('PRESENSI_USERS', JSON.stringify(Object.values(userMap)));
+
+  writeRiwayatSheet(ss, records);
+  renderFromRiwayat(monthIdx);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Sheet: Riwayat Presensi (master data)
+// ═══════════════════════════════════════════════════════════════
+
+function writeRiwayatSheet(ss, records) {
+  const sheet = getOrCreateSheet(ss, SHEET_RIWAYAT);
+  sheet.clear();
+  sheet.getRange('A1').setValue('Master Riwayat Presensi (Auto Sync dari Aplikasi)').setFontWeight('bold').setFontSize(12);
+
+  const headers = [
+    'Tanggal','UserID','Nama','Divisi','Status',
+    'Jam Masuk','Ket. Masuk',
+    'Jam Pulang','Ket. Pulang',
+    'Telat (Menit)','Lembur','Lembur (Menit)','Catatan'
+  ];
+  sheet.getRange(3, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#f3f4f6');
+
+  if (!records || records.length === 0) { Logger.log('Riwayat: 0 records'); return; }
+
+  const rows = records.map(r => [
+    r.tanggal, r.userId, r.nama, r.divisi, r.status,
+    r.checkIn  || '-',
+    r.diffText || '',
+    r.checkOut || '-',
+    r.outDiffText || '',
+    r.lateMinutes || 0,
+    r.isOvertime ? 'Ya' : '-',
+    r.overtimeMinutes || 0,
+    r.note || ''
+  ]);
+
+  // Set format teks (@) SEBELUM setValues agar tanggal & jam (HH:MM:SS) tidak diubah jadi Date oleh Sheets
+  sheet.getRange(4, 1, rows.length, 1).setNumberFormat('@');
+  sheet.getRange(4, 6, rows.length, 1).setNumberFormat('@');
+  sheet.getRange(4, 8, rows.length, 1).setNumberFormat('@');
+  sheet.getRange(4, 1, rows.length, headers.length).setValues(rows);
+  sheet.setFrozenRows(3);
+  Logger.log('Riwayat: ' + rows.length + ' rows ditulis');
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  renderFromRiwayat — baca Riwayat → tulis Rekap & Ringkasan
+// ═══════════════════════════════════════════════════════════════
+
+function renderFromRiwayat(overrideMonthIdx) {
+  const ss        = SpreadsheetApp.getActiveSpreadsheet();
+  const year      = new Date().getFullYear();
+  const monthIdx  = getSelectedMonthIdx(ss, overrideMonthIdx);
+  const bulanNama = BULAN_INDO[monthIdx];
+  const period    = getPeriodDates(year, monthIdx);
+
+  Logger.log('renderFromRiwayat: ' + bulanNama + ' ' + year + ' | ' + period.startIso + ' ~ ' + period.endIso);
+
+  const baseUsers = JSON.parse(
+    PropertiesService.getScriptProperties().getProperty('PRESENSI_USERS') || '[]'
+  );
+
+  const riwayatSh = ss.getSheetByName(SHEET_RIWAYAT);
+  const allRec    = [];
+  if (riwayatSh && riwayatSh.getLastRow() >= 4) {
+    riwayatSh.getRange(4, 1, riwayatSh.getLastRow() - 3, 13).getValues().forEach(row => {
+      let tgl = row[0];
+      if (tgl instanceof Date) tgl = Utilities.formatDate(tgl, 'Asia/Jakarta', 'yyyy-MM-dd');
+      else tgl = String(tgl).trim();
+      if (!tgl || tgl < period.startIso || tgl > period.endIso) return;
+      allRec.push({
+        tanggal:        tgl,
+        userId:         String(row[1]),
+        nama:           String(row[2]),
+        divisi:         String(row[3]),
+        status:         String(row[4]),
+        checkIn:        row[5] || '',
+        diffText:       String(row[6] || ''),
+        checkOut:       row[7] || '',
+        outDiffText:    String(row[8] || ''),
+        lateMinutes:    Number(row[9])  || 0,
+        isOvertime:     String(row[10]) === 'Ya',
+        overtimeMinutes: Number(row[11]) || 0,
+        note:           String(row[12] || '')
+      });
+    });
+  }
+  Logger.log('renderFromRiwayat: ' + allRec.length + ' records dalam periode');
+
+  // Bangun userMap
+  const userMap = {};
+  baseUsers.forEach(u => {
+    userMap[u.userId] = {
+      userId: u.userId, nama: u.nama, divisi: u.divisi,
+      hadir: 0, telatCount: 0, telatMenit: 0, izin: 0, lembur: 0, lemburMenit: 0, alpha: 0,
+      byDate: {}
+    };
+  });
+
+  allRec.forEach(r => {
+    const key = r.userId || r.nama;
+    if (!userMap[key]) {
+      userMap[key] = {
+        userId: key, nama: r.nama, divisi: r.divisi,
+        hadir: 0, telatCount: 0, telatMenit: 0, izin: 0, lembur: 0, lemburMenit: 0, alpha: 0,
+        byDate: {}
+      };
+    }
+    const u  = userMap[key];
+    const st = r.status.toLowerCase();
+    if (st.includes('izin') || st.includes('cuti') || st.includes('sakit')) {
+      u.izin += 1;
+    } else if (st.includes('alpha') || (st.includes('tidak') && st.includes('hadir'))) {
+      u.alpha += 1;
+    } else {
+      u.hadir += 1;
+      if (r.lateMinutes > 0 || st.includes('telat') || st.includes('terlambat')) {
+        u.telatCount += 1;
+        u.telatMenit += r.lateMinutes;
+      }
+    }
+    if (r.isOvertime) { u.lembur += 1; u.lemburMenit += r.overtimeMinutes; }
+    u.byDate[r.tanggal] = r;
+  });
+
+  const sortedUsers = Object.values(userMap).sort((a, b) => a.nama.localeCompare(b.nama));
+  writeRekapSheet(ss, bulanNama, year, period, sortedUsers);
+  writeRingkasanSheet(ss, bulanNama, year, period, sortedUsers);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Sheet: Rekap Presensi
+//  Layout: setiap tanggal = 3 kolom → IN | OUT | Lembur
+//  Persis tampilan aplikasi (TANGGAL di atas, IN/OUT di bawah, Lembur di bawahnya)
+// ═══════════════════════════════════════════════════════════════
+
+function writeRekapSheet(ss, bulanNama, year, period, users) {
+  const sheet = getOrCreateSheet(ss, SHEET_REKAP);
+  sheet.clear();
+  // Reset freeze dulu agar merge tidak error "baris beku vs tak beku"
+  sheet.setFrozenRows(0);
+  sheet.setFrozenColumns(0);
+
+  // ── Hitung dimensi lebih dulu ──
+  const COL_FIXED = 3;         // No, Nama, Divisi
+  const COLS_PER_DATE = 3;     // IN, OUT, Lembur
+  const COL_DATE_START = COL_FIXED + 1;
+  const NUM_DATES = period.dates.length;
+  const COL_SUMMARY_START = COL_DATE_START + NUM_DATES * COLS_PER_DATE;
+  const TOTAL_COLS = COL_SUMMARY_START + 5; // 5 kolom summary: Hadir,Telat,Izin,Lembur,Alpha
+  const DATA_ROW_START = 5;
+
+  // ── Pastikan sheet punya cukup kolom (default hanya 26) ──
+  const currentMaxCols = sheet.getMaxColumns();
+  if (currentMaxCols < TOTAL_COLS) {
+    sheet.insertColumnsAfter(currentMaxCols, TOTAL_COLS - currentMaxCols);
+  }
+
+  // ── Baris 1: selector bulan ──
+  sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#dbeafe');
+  const b1 = sheet.getRange('B1');
+  b1.clearDataValidations();
+  b1.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build()
+  );
+  b1.setValue(bulanNama).setFontWeight('bold').setBackground('#dbeafe').setHorizontalAlignment('center');
+  SpreadsheetApp.flush();
+  sheet.getRange('C1')
+    .setValue('Tahun ' + year + ' (Periode: ' + period.dates[0].label + ' – ' + period.dates[period.dates.length - 1].label + ')')
+    .setFontColor('#1e40af').setFontStyle('italic');
+
+  // ── Baris 3: header tanggal (merge 3 kol per tanggal) ──
+  // Merge dulu sebelum isi nilai
+  // No/Nama/Divisi: merge baris 3-4
+  sheet.getRange(3, 1, 2, 1).mergeVertically();  // No
+  sheet.getRange(3, 2, 2, 1).mergeVertically();  // Nama
+  sheet.getRange(3, 3, 2, 1).mergeVertically();  // Divisi
+
+  // Merge tiap date header (3 kol) di baris 3
+  period.dates.forEach((d, i) => {
+    const c = COL_DATE_START + i * COLS_PER_DATE;
+    sheet.getRange(3, c, 1, COLS_PER_DATE).merge();
+  });
+
+  // Summary header: merge baris 3-4
+  ['Hadir','Telat','Izin','Lembur\n(Hari)','Alpha'].forEach((h, i) => {
+    sheet.getRange(3, COL_SUMMARY_START + i, 2, 1).mergeVertically();
+  });
+
+  // Isi nilai baris 3
+  sheet.getRange(3, 1).setValue('No');
+  sheet.getRange(3, 2).setValue('Nama');
+  sheet.getRange(3, 3).setValue('Divisi');
+  period.dates.forEach((d, i) => {
+    sheet.getRange(3, COL_DATE_START + i * COLS_PER_DATE).setValue(d.label);
+  });
+  ['Hadir','Telat','Izin','Lembur\n(Hari)','Alpha'].forEach((h, i) => {
+    sheet.getRange(3, COL_SUMMARY_START + i).setValue(h);
+  });
+
+  // ── Baris 4: sub-header IN / OUT / Lembur ──
+  period.dates.forEach((d, i) => {
+    const c = COL_DATE_START + i * COLS_PER_DATE;
+    sheet.getRange(4, c).setValue('IN');
+    sheet.getRange(4, c + 1).setValue('OUT');
+    sheet.getRange(4, c + 2).setValue('Lembur');
+  });
+
+  // ── Format header baris 3-4 ──
+  const headerRange = sheet.getRange(3, 1, 2, TOTAL_COLS - 1);
+  headerRange.setFontWeight('bold')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true)
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff');
+
+  // Warna sub-header IN/OUT/Lembur baris 4
+  period.dates.forEach((d, i) => {
+    const c = COL_DATE_START + i * COLS_PER_DATE;
+    // Alternasi warna agar mudah dibaca
+    const bg = i % 2 === 0 ? '#1d4ed8' : '#2563eb';
+    sheet.getRange(4, c, 1, COLS_PER_DATE).setBackground(bg);
+  });
+
+  // ── Baris data (mulai baris 5) ──
+  if (!users || users.length === 0) {
+    sheet.setFrozenRows(4); sheet.setFrozenColumns(COL_FIXED);
+    return;
+  }
+
+  // Bangun array data: batch write lebih cepat
+  const dataArr = users.map((u, idx) => {
+    const row = [idx + 1, u.nama, u.divisi];
+
+    period.dates.forEach(d => {
+      const rec = u.byDate[d.iso];
+      if (!rec) { row.push('', '', ''); return; }
+
+      const inTime  = cleanTime(rec.checkIn);
+      const outTime = cleanTime(rec.checkOut);
+
+      if (!inTime) {
+        // Tidak ada jam masuk → tampilkan status saja di kolom IN
+        row.push(rec.status || '', '', '');
+        return;
+      }
+
+      // Kolom IN: jam masuk + keterangan
+      let inTxt = inTime;
+      if (rec.diffText && rec.diffText.trim()) inTxt += '\n' + rec.diffText;
+
+      // Kolom OUT: jam pulang + keterangan
+      let outTxt = outTime ? outTime : '-';
+      if (rec.outDiffText && rec.outDiffText.trim()) outTxt += '\n' + rec.outDiffText;
+
+      // Kolom Lembur
+      const lemTxt = (rec.isOvertime && rec.overtimeMinutes > 0) ? '🔥 ' + fmtMenit(rec.overtimeMinutes) : '';
+
+      row.push(inTxt, outTxt, lemTxt);
+    });
+
+    // Kolom ringkasan
+    row.push(u.hadir, u.telatCount, u.izin, u.lembur, u.alpha);
+    return row;
+  });
+
+  // Tulis semua data sekaligus (batch)
+  sheet.getRange(DATA_ROW_START, 1, dataArr.length, TOTAL_COLS - 1)
+    .setValues(dataArr)
+    .setVerticalAlignment('top')
+    .setHorizontalAlignment('center')
+    .setWrap(true);
+  sheet.getRange(DATA_ROW_START, 2, dataArr.length, 2).setHorizontalAlignment('left');
+
+  // ── Warna zebra untuk baris data ──
+  dataArr.forEach((r, i) => {
+    const rowNum = DATA_ROW_START + i;
+    const bg = i % 2 === 0 ? '#ffffff' : '#f0f4ff';
+    sheet.getRange(rowNum, 1, 1, TOTAL_COLS - 1).setBackground(bg);
+  });
+
+  // ── Lebar kolom ──
+  sheet.setColumnWidth(1, 40);   // No
+  sheet.setColumnWidth(2, 130);  // Nama
+  sheet.setColumnWidth(3, 110);  // Divisi
+  period.dates.forEach((d, i) => {
+    const c = COL_DATE_START + i * COLS_PER_DATE;
+    sheet.setColumnWidth(c,     95);  // IN (HH:MM:SS + ket)
+    sheet.setColumnWidth(c + 1, 95);  // OUT (HH:MM:SS + ket)
+    sheet.setColumnWidth(c + 2, 80);  // Lembur
+  });
+  // Ringkasan
+  for (let i = 0; i < 5; i++) sheet.setColumnWidth(COL_SUMMARY_START + i, 70);
+
+  // ── Tinggi baris header ──
+  sheet.setRowHeight(3, 36);
+  sheet.setRowHeight(4, 28);
+
+  sheet.setFrozenRows(4);
+  sheet.setFrozenColumns(COL_FIXED);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Sheet: Rekap Telat & Lembur (ringkasan per karyawan)
+// ═══════════════════════════════════════════════════════════════
+
+function writeRingkasanSheet(ss, bulanNama, year, period, users) {
+  const sheet = getOrCreateSheet(ss, SHEET_RINGKASAN);
+  sheet.clear();
+  sheet.setFrozenRows(0);
+  sheet.setFrozenColumns(0);
+
+  // Baris 1: selector bulan
+  sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#fee2e2');
+  const b1 = sheet.getRange('B1');
+  b1.clearDataValidations();
+  b1.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build()
+  );
+  b1.setValue(bulanNama).setFontWeight('bold').setBackground('#fee2e2').setHorizontalAlignment('center');
+  SpreadsheetApp.flush();
+  sheet.getRange('C1')
+    .setValue('Tahun ' + year + ' (Periode: ' + period.dates[0].label + ' – ' + period.dates[period.dates.length - 1].label + ')')
+    .setFontColor('#991b1b').setFontStyle('italic');
+
+  // Baris 3: header
+  const headers = ['No','Nama','Divisi','Hadir','Telat (Kali)','Total Menit Telat','Izin / Cuti','Lembur (Hari)','Total Jam Lembur','Alpha'];
+  sheet.getRange(3, 1, 1, headers.length)
+    .setValues([headers])
+    .setFontWeight('bold')
+    .setBackground('#7f1d1d')
+    .setFontColor('#ffffff')
+    .setHorizontalAlignment('center');
+
+  if (!users || users.length === 0) return;
+
+  const rows = users.map((u, idx) => [
+    idx + 1, u.nama, u.divisi,
+    u.hadir, u.telatCount, u.telatMenit,
+    u.izin, u.lembur,
+    u.lemburMenit > 0 ? fmtMenit(u.lemburMenit) : '-',
+    u.alpha
+  ]);
+
+  sheet.getRange(4, 1, rows.length, headers.length)
+    .setValues(rows)
+    .setHorizontalAlignment('center');
+  sheet.getRange(4, 2, rows.length, 2).setHorizontalAlignment('left');
+
+  // Zebra
+  rows.forEach((r, i) => {
+    sheet.getRange(4 + i, 1, 1, headers.length)
+      .setBackground(i % 2 === 0 ? '#ffffff' : '#fff5f5');
+  });
+
+  sheet.setColumnWidth(2, 130);
+  sheet.setColumnWidth(3, 110);
+  sheet.setFrozenColumns(3);
+  sheet.setFrozenRows(3);
+}

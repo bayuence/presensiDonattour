@@ -47,6 +47,15 @@ const notifyGoogleSheet = () => {
   if (webhookUrl) {
     fetch(webhookUrl, { method: 'POST' }).catch(err => console.error('Webhook error:', err));
   }
+  notifyPresensiGoogleSheet();
+};
+
+// Utility untuk memanggil Google Apps Script Webhook khusus Rekap Presensi Bulanan
+const notifyPresensiGoogleSheet = () => {
+  const webhookUrl = process.env.PRESENSI_SHEET_WEBHOOK_URL;
+  if (webhookUrl) {
+    fetch(webhookUrl, { method: 'POST' }).catch(err => console.error('Presensi Sheet Webhook error:', err));
+  }
 };
 
 // Utility untuk memanggil Google Apps Script Webhook khusus Rekap Konten
@@ -2707,6 +2716,7 @@ app.post('/api/attendance', async (req, res) => {
       }
     }
 
+    notifyPresensiGoogleSheet();
     res.json({ success: true, record, lateInfo, outInfo });
   } catch (error) {
     console.error(error);
@@ -3455,6 +3465,7 @@ app.patch('/api/leave-requests/:id', async (req, res) => {
       }
     }
 
+    notifyPresensiGoogleSheet();
     res.json({ success: true });
   } catch (error) {
     console.error('Error updating leave request:', error);
@@ -3470,6 +3481,7 @@ app.delete('/api/leave-requests/:id', async (req, res) => {
     await prisma.$executeRaw`
       DELETE FROM "LeaveRequest" WHERE "id" = ${String(id)}
     `;
+    notifyPresensiGoogleSheet();
     res.json({ success: true });
   } catch (error) {
     console.error('Error deleting leave request:', error);
@@ -3529,6 +3541,7 @@ app.put('/api/overtimes/:id/status', async (req, res) => {
       UPDATE "Overtime" SET "status" = '${status}' WHERE "id" = '${String(id)}'
     `);
     invalidateCache('reports:');
+    notifyPresensiGoogleSheet();
     res.json({ success: true, status });
   } catch (error) {
     console.error('Error updating overtime status:', error);
@@ -3562,6 +3575,7 @@ app.post('/api/overtimes/batch', async (req, res) => {
     }
 
     invalidateCache('reports:');
+    notifyPresensiGoogleSheet();
     res.json({ success: true, count: userIds.length });
   } catch (error) {
     console.error('Error saving batch overtime:', error);
@@ -3576,6 +3590,7 @@ app.delete('/api/overtimes/:id', async (req, res) => {
     await ensureOvertimeTable();
     await prisma.$executeRawUnsafe(`DELETE FROM "Overtime" WHERE "id" = '${String(id)}'`);
     invalidateCache('reports:');
+    notifyPresensiGoogleSheet();
     res.json({ success: true });
   } catch (error) {
     console.error('Error deleting overtime:', error);
