@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Menu, LogOut, Bell, AlertTriangle, CheckCircle2, Clock, X, Sparkles, Trash2, MessageCircle, RefreshCw, FileText } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Menu, LogOut, Bell, AlertTriangle, CheckCircle2, Clock, X, Sparkles, Trash2, MessageCircle, RefreshCw, FileText, Eye } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatAttendanceTime } from '../utils/timeFormat';
 
@@ -166,6 +167,7 @@ const SwipeableNotificationItem = ({
 
 const TopBar = ({ onOpenSidebar }: TopBarProps) => {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
 
   const [isBellOpen, setIsBellOpen] = useState(false);
   const [lateNotifications, setLateNotifications] = useState<any[]>([]);
@@ -520,28 +522,6 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
     return !dismissedIds.includes(id);
   });
 
-  const handleLeaveAction = async (requestId: string, action: 'approved' | 'rejected') => {
-    setProcessingShiftChangeId(requestId);
-    try {
-      const response = await fetch(`/api/leave-requests/${requestId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: action, approvedBy: user?.name || 'Admin' }),
-      });
-      const result = await response.json();
-      if (result.success) {
-        handleDismiss(`leave_${requestId}`);
-        setTimeout(() => fetchNotifications(true), 800);
-      } else {
-        alert(`❌ Gagal memproses izin: ${result.error || ''}`);
-      }
-    } catch (error) {
-      console.error('Error processing leave request:', error);
-    } finally {
-      setProcessingShiftChangeId(null);
-    }
-  };
-
   const employeeSchedId = user ? `sched_${user.id}_${getTodayStr()}` : '';
   const isEmployeeSchedDismissed = dismissedIds.includes(employeeSchedId);
   const hasActiveEmployeeSched = !!userSchedule && !isEmployeeSchedDismissed;
@@ -749,7 +729,6 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
                           const reqDate = req.requestDate
                             ? new Date(req.requestDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
                             : '-';
-                          const isProcessing = processingShiftChangeId === req.id;
 
                           return (
                             <SwipeableNotificationItem key={id} id={id} onDismiss={handleDismiss}>
@@ -770,30 +749,17 @@ const TopBar = ({ onOpenSidebar }: TopBarProps) => {
                                 <p className="text-[11px] text-gray-700 font-medium mt-1.5 bg-white/80 p-2 rounded-lg border border-indigo-100/80 line-clamp-2">
                                   {req.reason}
                                 </p>
-                                <div className="flex items-center gap-2 mt-2">
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleLeaveAction(req.id, 'approved');
-                                    }}
-                                    disabled={isProcessing}
-                                    className="flex-1 flex items-center justify-center gap-1 px-3 py-1.5 bg-green-500 hover:bg-green-600 disabled:bg-gray-300 text-white text-[10px] font-bold rounded-lg transition-all active:scale-95"
-                                  >
-                                    <CheckCircle2 size={12} />
-                                    <span>Terima</span>
-                                  </button>
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleLeaveAction(req.id, 'rejected');
-                                    }}
-                                    disabled={isProcessing}
-                                    className="flex-1 flex items-center justify-center gap-1 px-3 py-1.5 bg-red-500 hover:bg-red-600 disabled:bg-gray-300 text-white text-[10px] font-bold rounded-lg transition-all active:scale-95"
-                                  >
-                                    <X size={12} />
-                                    <span>Tolak</span>
-                                  </button>
-                                </div>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setIsBellOpen(false);
+                                    navigate('/admin/leave-requests');
+                                  }}
+                                  className="w-full mt-2 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold rounded-lg transition-all active:scale-95"
+                                >
+                                  <Eye size={12} />
+                                  <span>Lihat Detail & Kelola Izin</span>
+                                </button>
                               </div>
                             </SwipeableNotificationItem>
                           );
