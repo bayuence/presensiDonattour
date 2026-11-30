@@ -45,6 +45,18 @@ function doGet() {
     .setMimeType(ContentService.MimeType.TEXT);
 }
 
+/**
+ * Jalankan fungsi ini 1x di editor Apps Script agar sheet otomatis sync
+ * setiap hari jam 00:00–01:00 WIB (untuk menandai "Tidak Hadir" hari sebelumnya).
+ */
+function setupAutoSyncTrigger() {
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === 'syncPresensi') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncPresensi').timeBased().everyDays(1).atHour(0).create();
+  Logger.log('Trigger harian syncPresensi jam 00:00 WIB berhasil dipasang!');
+}
+
 // ═══════════════════════════════════════════════════════════════
 //  onEdit — ganti bulan di salah satu rekap → render ulang
 // ═══════════════════════════════════════════════════════════════
@@ -114,6 +126,27 @@ function fmtMenit(mnt) {
   return (j > 0 ? j + 'j ' : '') + m + 'm';
 }
 
+/** Format detik → "Xj Ym Zd" (jam, menit, detik) */
+function fmtDetik(sec) {
+  if (!sec || sec <= 0) return '-';
+  const j = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const d = Math.round(sec % 60);
+  const parts = [];
+  if (j > 0) parts.push(j + 'j');
+  if (m > 0 || j > 0) parts.push(m + 'm');
+  parts.push(d + 'd');
+  return parts.join(' ');
+}
+
+/** Konversi "HH:MM:SS" → total detik sejak tengah malam */
+function parseTimeSeconds(timeStr) {
+  if (!timeStr) return null;
+  const parts = timeStr.split(':').map(Number);
+  if (parts.length < 2 || parts.some(isNaN)) return null;
+  return parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
+}
+
 function getOrCreateSheet(ss, name) {
   let sh = ss.getSheetByName(name);
   if (!sh) sh = ss.insertSheet(name);
@@ -158,24 +191,28 @@ function syncPresensi() {
       Object.keys(item.dailyData || {}).forEach(dateKey => {
         const d = item.dailyData[dateKey];
         if (!d || d.status === 'upcoming' || d.status === 'unscheduled') return;
-        const lateMin = d.isLate && d.diffSeconds
-          ? Math.max(1, Math.round(Math.abs(d.diffSeconds) / 60)) : 0;
-        const otMin   = d.isOvertime && d.outDiffSeconds
-          ? Math.max(0, Math.round(Math.abs(d.outDiffSeconds) / 60)) : 0;
+        const lateSec = d.isLate && d.diffSeconds
+          ? Math.round(Math.abs(d.diffSeconds)) : 0;
+        const lateMin = lateSec > 0 ? Math.max(1, Math.round(lateSec / 60)) : 0;
+        const otSec   = d.isOvertime && d.outDiffSeconds
+          ? Math.round(Math.abs(d.outDiffSeconds)) : 0;
+        const otMin   = otSec > 0 ? Math.round(otSec / 60) : 0;
         records.push({
           tanggal: dateKey,
           userId:  uid,
           nama:    userMap[uid].nama,
           divisi:  userMap[uid].divisi,
           status:  d.statusText || d.status || '-',
-          checkIn:        d.inTime        || '',
-          checkOut:       d.actualOutTime || d.outTime || '',
-          diffText:       d.diffText      || '',
-          outDiffText:    d.outDiffText   || '',
-          lateMinutes:    lateMin,
-          isOvertime:     Boolean(d.isOvertime),
+          checkIn:         d.inTime        || '',
+          checkOut:        d.actualOutTime || d.outTime || '',
+          diffText:        d.diffText      || '',
+          outDiffText:     d.outDiffText   || '',
+          lateMinutes:     lateMin,
+          lateSeconds:     lateSec,
+          isOvertime:      Boolean(d.isOvertime),
           overtimeMinutes: otMin,
-          note:           d.overtimeNote || ''
+          overtimeSeconds: otSec,
+          note:            d.overtimeNote || ''
         });
       });
     });
@@ -201,7 +238,8 @@ function writeRiwayatSheet(ss, records) {
     'Tanggal','UserID','Nama','Divisi','Status',
     'Jam Masuk','Ket. Masuk',
     'Jam Pulang','Ket. Pulang',
-    'Telat (Menit)','Lembur','Lembur (Menit)','Catatan'
+    'Telat (Menit)','Lembur','Lembur (Menit)','Catatan',
+    'Telat (Detik)','Lembur (Detik)'
   ];
   sheet.getRange(3, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#f3f4f6');
 
@@ -216,7 +254,9 @@ function writeRiwayatSheet(ss, records) {
     r.lateMinutes || 0,
     r.isOvertime ? 'Ya' : '-',
     r.overtimeMinutes || 0,
-    r.note || ''
+    r.note || '',
+    r.lateSeconds || 0,
+    r.overtimeSeconds || 0
   ]);
 
   // Set format teks (@) SEBELUM setValues agar tanggal & jam (HH:MM:SS) tidak diubah jadi Date oleh Sheets
@@ -248,25 +288,32 @@ function renderFromRiwayat(overrideMonthIdx) {
   const riwayatSh = ss.getSheetByName(SHEET_RIWAYAT);
   const allRec    = [];
   if (riwayatSh && riwayatSh.getLastRow() >= 4) {
-    riwayatSh.getRange(4, 1, riwayatSh.getLastRow() - 3, 13).getValues().forEach(row => {
+    const numCols = Math.min(15, Math.max(13, riwayatSh.getLastColumn()));
+    riwayatSh.getRange(4, 1, riwayatSh.getLastRow() - 3, numCols).getValues().forEach(row => {
       let tgl = row[0];
       if (tgl instanceof Date) tgl = Utilities.formatDate(tgl, 'Asia/Jakarta', 'yyyy-MM-dd');
       else tgl = String(tgl).trim();
       if (!tgl || tgl < period.startIso || tgl > period.endIso) return;
+      const lateMin = Number(row[9])  || 0;
+      const otMin   = Number(row[11]) || 0;
+      const lateSec = row.length > 13 && row[13] !== '' ? Number(row[13]) || 0 : lateMin * 60;
+      const otSec   = row.length > 14 && row[14] !== '' ? Number(row[14]) || 0 : otMin * 60;
       allRec.push({
-        tanggal:        tgl,
-        userId:         String(row[1]),
-        nama:           String(row[2]),
-        divisi:         String(row[3]),
-        status:         String(row[4]),
-        checkIn:        row[5] || '',
-        diffText:       String(row[6] || ''),
-        checkOut:       row[7] || '',
-        outDiffText:    String(row[8] || ''),
-        lateMinutes:    Number(row[9])  || 0,
-        isOvertime:     String(row[10]) === 'Ya',
-        overtimeMinutes: Number(row[11]) || 0,
-        note:           String(row[12] || '')
+        tanggal:         tgl,
+        userId:          String(row[1]),
+        nama:            String(row[2]),
+        divisi:          String(row[3]),
+        status:          String(row[4]),
+        checkIn:         row[5] || '',
+        diffText:        String(row[6] || ''),
+        checkOut:        row[7] || '',
+        outDiffText:     String(row[8] || ''),
+        lateMinutes:     lateMin,
+        lateSeconds:     lateSec,
+        isOvertime:      String(row[10]) === 'Ya',
+        overtimeMinutes: otMin,
+        overtimeSeconds: otSec,
+        note:            String(row[12] || '')
       });
     });
   }
@@ -274,22 +321,22 @@ function renderFromRiwayat(overrideMonthIdx) {
 
   // Bangun userMap
   const userMap = {};
+  const initUser = (uid, nama, divisi) => ({
+    userId: uid, nama, divisi,
+    hadir: 0, telatCount: 0, telatMenit: 0, telatDetik: 0,
+    izin: 0, lembur: 0, lemburMenit: 0, lemburDetik: 0,
+    kerjaDetik: 0, alpha: 0,
+    byDate: {}
+  });
+
   baseUsers.forEach(u => {
-    userMap[u.userId] = {
-      userId: u.userId, nama: u.nama, divisi: u.divisi,
-      hadir: 0, telatCount: 0, telatMenit: 0, izin: 0, lembur: 0, lemburMenit: 0, alpha: 0,
-      byDate: {}
-    };
+    userMap[u.userId] = initUser(u.userId, u.nama, u.divisi);
   });
 
   allRec.forEach(r => {
     const key = r.userId || r.nama;
     if (!userMap[key]) {
-      userMap[key] = {
-        userId: key, nama: r.nama, divisi: r.divisi,
-        hadir: 0, telatCount: 0, telatMenit: 0, izin: 0, lembur: 0, lemburMenit: 0, alpha: 0,
-        byDate: {}
-      };
+      userMap[key] = initUser(key, r.nama, r.divisi);
     }
     const u  = userMap[key];
     const st = r.status.toLowerCase();
@@ -299,12 +346,23 @@ function renderFromRiwayat(overrideMonthIdx) {
       u.alpha += 1;
     } else {
       u.hadir += 1;
-      if (r.lateMinutes > 0 || st.includes('telat') || st.includes('terlambat')) {
+      if (r.lateSeconds > 0 || r.lateMinutes > 0 || st.includes('telat') || st.includes('terlambat')) {
         u.telatCount += 1;
         u.telatMenit += r.lateMinutes;
+        u.telatDetik += r.lateSeconds;
+      }
+      // Hitung total jam kerja (IN -> OUT)
+      const inSec  = parseTimeSeconds(cleanTime(r.checkIn));
+      const outSec = parseTimeSeconds(cleanTime(r.checkOut));
+      if (inSec !== null && outSec !== null) {
+        u.kerjaDetik += outSec >= inSec ? (outSec - inSec) : (86400 - inSec + outSec);
       }
     }
-    if (r.isOvertime) { u.lembur += 1; u.lemburMenit += r.overtimeMinutes; }
+    if (r.isOvertime) {
+      u.lembur      += 1;
+      u.lemburMenit += r.overtimeMinutes;
+      u.lemburDetik += r.overtimeSeconds;
+    }
     u.byDate[r.tanggal] = r;
   });
 
@@ -327,12 +385,14 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.setFrozenColumns(0);
 
   // ── Hitung dimensi lebih dulu ──
+  // Summary 8 kolom: Hadir(2) | Telat(2) | Lembur(2) | Alpha(1) | Izin(1)
+  const SUMMARY_COL_COUNT = 8;
   const COL_FIXED = 3;         // No, Nama, Divisi
   const COLS_PER_DATE = 3;     // IN, OUT, Lembur
   const COL_DATE_START = COL_FIXED + 1;
   const NUM_DATES = period.dates.length;
   const COL_SUMMARY_START = COL_DATE_START + NUM_DATES * COLS_PER_DATE;
-  const TOTAL_COLS = COL_SUMMARY_START + 5; // 5 kolom summary: Hadir,Telat,Izin,Lembur,Alpha
+  const TOTAL_COLS = COL_SUMMARY_START + SUMMARY_COL_COUNT;
   const DATA_ROW_START = 5;
 
   // ── Pastikan sheet punya cukup kolom (default hanya 26) ──
@@ -367,10 +427,10 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
     sheet.getRange(3, c, 1, COLS_PER_DATE).merge();
   });
 
-  // Summary header: merge baris 3-4
-  ['Hadir','Telat','Izin','Lembur\n(Hari)','Alpha'].forEach((h, i) => {
-    sheet.getRange(3, COL_SUMMARY_START + i, 2, 1).mergeVertically();
-  });
+  // Summary header: merge baris 3 untuk Hadir(2), Telat(2), Lembur(2); Alpha(1), Izin(1)
+  sheet.getRange(3, COL_SUMMARY_START,     1, 2).merge(); // Hadir
+  sheet.getRange(3, COL_SUMMARY_START + 2, 1, 2).merge(); // Telat
+  sheet.getRange(3, COL_SUMMARY_START + 4, 1, 2).merge(); // Lembur
 
   // Isi nilai baris 3
   sheet.getRange(3, 1).setValue('No');
@@ -379,17 +439,25 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   period.dates.forEach((d, i) => {
     sheet.getRange(3, COL_DATE_START + i * COLS_PER_DATE).setValue(d.label);
   });
-  ['Hadir','Telat','Izin','Lembur\n(Hari)','Alpha'].forEach((h, i) => {
-    sheet.getRange(3, COL_SUMMARY_START + i).setValue(h);
-  });
+  sheet.getRange(3, COL_SUMMARY_START).setValue('Hadir');
+  sheet.getRange(3, COL_SUMMARY_START + 2).setValue('Telat');
+  sheet.getRange(3, COL_SUMMARY_START + 4).setValue('Lembur');
+  sheet.getRange(3, COL_SUMMARY_START + 6).setValue('Alpha');
+  sheet.getRange(3, COL_SUMMARY_START + 7).setValue('Izin');
 
-  // ── Baris 4: sub-header IN / OUT / Lembur ──
+  // ── Baris 4: sub-header IN / OUT / Lembur & sub-header Summary ──
   period.dates.forEach((d, i) => {
     const c = COL_DATE_START + i * COLS_PER_DATE;
     sheet.getRange(4, c).setValue('IN');
     sheet.getRange(4, c + 1).setValue('OUT');
     sheet.getRange(4, c + 2).setValue('Lembur');
   });
+  sheet.getRange(4, COL_SUMMARY_START, 1, SUMMARY_COL_COUNT).setValues([[
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'JUMLAH'
+  ]]);
 
   // ── Format header baris 3-4 ──
   const headerRange = sheet.getRange(3, 1, 2, TOTAL_COLS - 1);
@@ -403,10 +471,13 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   // Warna sub-header IN/OUT/Lembur baris 4
   period.dates.forEach((d, i) => {
     const c = COL_DATE_START + i * COLS_PER_DATE;
-    // Alternasi warna agar mudah dibaca
     const bg = i % 2 === 0 ? '#1d4ed8' : '#2563eb';
     sheet.getRange(4, c, 1, COLS_PER_DATE).setBackground(bg);
   });
+  // Sub-header summary baris 4: putih/abu muda teks gelap agar kontras & jelas seperti contoh
+  sheet.getRange(4, COL_SUMMARY_START, 1, SUMMARY_COL_COUNT)
+    .setBackground('#e2e8f0')
+    .setFontColor('#0f172a');
 
   // ── Baris data (mulai baris 5) ──
   if (!users || users.length === 0) {
@@ -440,13 +511,18 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       if (rec.outDiffText && rec.outDiffText.trim()) outTxt += '\n' + rec.outDiffText;
 
       // Kolom Lembur
-      const lemTxt = (rec.isOvertime && rec.overtimeMinutes > 0) ? '🔥 ' + fmtMenit(rec.overtimeMinutes) : '';
+      const lemTxt = (rec.isOvertime && rec.overtimeSeconds > 0) ? '🔥 ' + fmtDetik(rec.overtimeSeconds) : '';
 
       row.push(inTxt, outTxt, lemTxt);
     });
 
-    // Kolom ringkasan
-    row.push(u.hadir, u.telatCount, u.izin, u.lembur, u.alpha);
+    // Kolom ringkasan: Hadir(jumlah, total) | Telat(jumlah, total) | Lembur(jumlah, total) | Alpha(jumlah) | Izin(jumlah)
+    row.push(
+      u.hadir,  fmtDetik(u.kerjaDetik),
+      u.telatCount, fmtDetik(u.telatDetik),
+      u.lembur, fmtDetik(u.lemburDetik),
+      u.alpha,  u.izin
+    );
     return row;
   });
 
@@ -475,12 +551,14 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
     sheet.setColumnWidth(c + 1, 95);  // OUT (HH:MM:SS + ket)
     sheet.setColumnWidth(c + 2, 80);  // Lembur
   });
-  // Ringkasan
-  for (let i = 0; i < 5; i++) sheet.setColumnWidth(COL_SUMMARY_START + i, 70);
+  // Ringkasan: JUMLAH (75px) & TOTAL JAM, MENIT, DETIK (125px)
+  [75, 125, 75, 125, 75, 125, 75, 75].forEach((w, i) => {
+    sheet.setColumnWidth(COL_SUMMARY_START + i, w);
+  });
 
   // ── Tinggi baris header ──
-  sheet.setRowHeight(3, 36);
-  sheet.setRowHeight(4, 28);
+  sheet.setRowHeight(3, 32);
+  sheet.setRowHeight(4, 34);
 
   sheet.setFrozenRows(4);
   sheet.setFrozenColumns(COL_FIXED);
@@ -509,38 +587,62 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
     .setValue('Tahun ' + year + ' (Periode: ' + period.dates[0].label + ' – ' + period.dates[period.dates.length - 1].label + ')')
     .setFontColor('#991b1b').setFontStyle('italic');
 
-  // Baris 3: header
-  const headers = ['No','Nama','Divisi','Hadir','Telat (Kali)','Total Menit Telat','Izin / Cuti','Lembur (Hari)','Total Jam Lembur','Alpha'];
-  sheet.getRange(3, 1, 1, headers.length)
-    .setValues([headers])
+  // Baris 3-4: grouped header persis Rekap Presensi
+  const TOTAL_COLS = 11; // No, Nama, Divisi + 8 summary cols
+  sheet.getRange(3, 1, 2, 1).mergeVertically();
+  sheet.getRange(3, 2, 2, 1).mergeVertically();
+  sheet.getRange(3, 3, 2, 1).mergeVertically();
+  sheet.getRange(3, 4, 1, 2).merge(); // Hadir
+  sheet.getRange(3, 6, 1, 2).merge(); // Telat
+  sheet.getRange(3, 8, 1, 2).merge(); // Lembur
+
+  sheet.getRange(3, 1, 1, TOTAL_COLS).setValues([[
+    'No', 'Nama', 'Divisi',
+    'Hadir', '', 'Telat', '', 'Lembur', '', 'Alpha', 'Izin'
+  ]]);
+  sheet.getRange(4, 4, 1, 8).setValues([[
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
+    'JUMLAH', 'JUMLAH'
+  ]]);
+
+  sheet.getRange(3, 1, 2, TOTAL_COLS)
     .setFontWeight('bold')
-    .setBackground('#7f1d1d')
-    .setFontColor('#ffffff')
-    .setHorizontalAlignment('center');
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true)
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff');
+  sheet.getRange(4, 4, 1, 8).setBackground('#e2e8f0').setFontColor('#0f172a');
 
   if (!users || users.length === 0) return;
 
   const rows = users.map((u, idx) => [
     idx + 1, u.nama, u.divisi,
-    u.hadir, u.telatCount, u.telatMenit,
-    u.izin, u.lembur,
-    u.lemburMenit > 0 ? fmtMenit(u.lemburMenit) : '-',
-    u.alpha
+    u.hadir,      fmtDetik(u.kerjaDetik),
+    u.telatCount, fmtDetik(u.telatDetik),
+    u.lembur,     fmtDetik(u.lemburDetik),
+    u.alpha,      u.izin
   ]);
 
-  sheet.getRange(4, 1, rows.length, headers.length)
+  sheet.getRange(5, 1, rows.length, TOTAL_COLS)
     .setValues(rows)
     .setHorizontalAlignment('center');
-  sheet.getRange(4, 2, rows.length, 2).setHorizontalAlignment('left');
+  sheet.getRange(5, 2, rows.length, 2).setHorizontalAlignment('left');
 
   // Zebra
   rows.forEach((r, i) => {
-    sheet.getRange(4 + i, 1, 1, headers.length)
-      .setBackground(i % 2 === 0 ? '#ffffff' : '#fff5f5');
+    sheet.getRange(5 + i, 1, 1, TOTAL_COLS)
+      .setBackground(i % 2 === 0 ? '#ffffff' : '#f8fafc');
   });
 
+  sheet.setColumnWidth(1, 40);
   sheet.setColumnWidth(2, 130);
   sheet.setColumnWidth(3, 110);
+  [75, 125, 75, 125, 75, 125, 75, 75].forEach((w, i) => sheet.setColumnWidth(4 + i, w));
+  sheet.setRowHeight(3, 30);
+  sheet.setRowHeight(4, 34);
   sheet.setFrozenColumns(3);
-  sheet.setFrozenRows(3);
+  sheet.setFrozenRows(4);
 }

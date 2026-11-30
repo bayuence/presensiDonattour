@@ -2165,7 +2165,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
   const monthStr = String(req.query.month || defaultMonth);
   const divisionId = req.query.divisionId ? String(req.query.divisionId) : null;
 
-  const cacheKey = `reports:monthly-detail-v4:${monthStr}:${divisionId || 'all'}`;
+  const cacheKey = `reports:monthly-detail-v5:${monthStr}:${divisionId || 'all'}`;
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
 
@@ -2343,11 +2343,31 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
         let status: 'present' | 'off' | 'absent' | 'unscheduled' | 'upcoming' | 'no_out' = 'unscheduled';
         let statusText = 'Belum Ada Jadwal';
 
-        // KASUS 1: BELUM DIJADWALKAN / BELUM MASUK (Karyawan baru atau admin belum atur jadwal)
-        if (!shift || isBeforeJoin) {
+        // KASUS 1: KARYAWAN BELUM MASUK ATAU BELUM ADA JADWAL
+        if (isBeforeJoin) {
           status = 'unscheduled';
-          statusText = isBeforeJoin ? 'Belum Masuk' : 'Belum Terjadwal';
+          statusText = 'Belum Masuk';
           totalUnscheduled++;
+        } else if (!shift) {
+          if (att.in && att.inWibDate) {
+            status = 'present';
+            statusText = 'Hadir';
+            totalWorkDays++;
+            totalPresent++;
+            if (att.out && att.outWibDate) {
+              effectiveOutTime = actualOutStr;
+            }
+          } else if (isFuture || isToday) {
+            status = 'unscheduled';
+            statusText = 'Belum Terjadwal';
+            totalUnscheduled++;
+          } else {
+            // Sudah lewat 24 jam penuh di hari tersebut dan tidak ada presensi -> TIDAK HADIR
+            status = 'absent';
+            statusText = 'Tidak Hadir';
+            totalWorkDays++;
+            totalAbsent++;
+          }
         }
         // KASUS 2: JADWAL OFF / LIBUR
         else if (isOffShift) {
