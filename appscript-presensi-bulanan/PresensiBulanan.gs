@@ -841,11 +841,16 @@ function writeIzinSheet(ss, leaveData) {
     sheet.getRange(rowNum, 5).setBackground(r.jenisBg).setFontColor(r.jenisFg).setFontWeight('bold');
     // Status color
     sheet.getRange(rowNum, 7).setBackground(r.statusBg).setFontWeight('bold');
-    // Foto hyperlink
+    // Foto hyperlink (RichTextValue agar aman di semua locale Sheets, tidak #ERROR!)
     if (r.photoUrl) {
-      sheet.getRange(rowNum, 10).setFormula(
-        '=HYPERLINK("' + r.photoUrl + '","Lihat Foto")'
-      ).setFontColor('#1d4ed8').setFontWeight('bold');
+      const richLink = SpreadsheetApp.newRichTextValue()
+        .setText('Lihat Foto')
+        .setLinkUrl(r.photoUrl)
+        .build();
+      sheet.getRange(rowNum, 10)
+        .setRichTextValue(richLink)
+        .setFontColor('#1d4ed8')
+        .setFontWeight('bold');
     }
   });
 
