@@ -47,6 +47,8 @@ type UserRow = {
     totalLateSeconds: number;
     totalEarlySeconds: number;
     totalOff: number;
+    totalIzin?: number;
+    totalSakit?: number;
     totalAbsent: number;
     totalUnscheduled: number;
     totalUpcomingWork: number;
@@ -1204,29 +1206,37 @@ const MonthlyReport = () => {
                             );
                           }
 
-                          // KASUS 2: OFF / LIBUR (Blok hijau jelas)
+                          // KASUS 2: OFF / LIBUR / IZIN / SAKIT
                           if (dd.status === 'off') {
+                            const stUpper = (dd.statusText || dd.shiftName || '').toUpperCase();
+                            const isSakit = stUpper.includes('SAKIT');
+                            const isIzin = stUpper.includes('IZIN');
+                            const label = isSakit ? 'SAKIT' : isIzin ? 'IZIN' : 'OFF / LIBUR';
+                            const cellBg = isSakit ? '#eff6ff' : isIzin ? '#fffbeb' : '#f0fdf4';
+                            const boxBg = isSakit ? '#dbeafe' : isIzin ? '#fef3c7' : '#dcfce7';
+                            const boxBorder = isSakit ? '#bfdbfe' : isIzin ? '#fde68a' : '#bbf7d0';
+                            const boxColor = isSakit ? '#1d4ed8' : isIzin ? '#b45309' : '#15803d';
                             return (
                               <td
                                 key={dateStr + '-off'}
                                 colSpan={2}
                                 style={{
-                                  ...td('#f0fdf4'),
+                                  ...td(cellBg),
                                   borderLeft: '2px solid #cbd5e1',
                                   padding: '3px 2px',
                                 }}
                               >
                                 <div style={{
-                                  background: '#dcfce7',
-                                  border: '1px solid #bbf7d0',
+                                  background: boxBg,
+                                  border: `1px solid ${boxBorder}`,
                                   borderRadius: 4,
                                   padding: '2px 4px',
                                   fontSize: 8.5,
                                   fontWeight: 800,
-                                  color: '#15803d',
+                                  color: boxColor,
                                   textAlign: 'center',
                                 }}>
-                                  <div>OFF / LIBUR</div>
+                                  <div>{label}</div>
                                   {dd.isOvertime && (
                                     <div style={{ fontSize: 7, fontWeight: 900, background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', borderRadius: 3, padding: '1px 3px', marginTop: 2, display: 'inline-block' }}>
                                       ⚡ LEMBUR

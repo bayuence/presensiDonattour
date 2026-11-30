@@ -330,7 +330,7 @@ function renderFromRiwayat(overrideMonthIdx) {
   const initUser = (uid, nama, divisi) => ({
     userId: uid, nama, divisi,
     hadir: 0, telatCount: 0, telatMenit: 0, telatDetik: 0,
-    izin: 0, lembur: 0, lemburMenit: 0, lemburDetik: 0,
+    izin: 0, sakit: 0, lembur: 0, lemburMenit: 0, lemburDetik: 0,
     kerjaDetik: 0, alpha: 0,
     byDate: {}
   });
@@ -346,7 +346,9 @@ function renderFromRiwayat(overrideMonthIdx) {
     }
     const u  = userMap[key];
     const st = r.status.toLowerCase();
-    if (st.includes('izin') || st.includes('cuti') || st.includes('sakit')) {
+    if (st.includes('sakit')) {
+      u.sakit += 1;
+    } else if (st.includes('izin') || st.includes('cuti')) {
       u.izin += 1;
     } else if (st.includes('alpha') || (st.includes('tidak') && st.includes('hadir'))) {
       u.alpha += 1;
@@ -391,8 +393,8 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.setFrozenColumns(0);
 
   // ── Hitung dimensi lebih dulu ──
-  // Summary 8 kolom: Hadir(2) | Telat(2) | Lembur(2) | Alpha(1) | Izin(1)
-  const SUMMARY_COL_COUNT = 8;
+  // Summary 9 kolom: Hadir(2) | Telat(2) | Lembur(2) | Alpha(1) | Izin(1) | Sakit(1)
+  const SUMMARY_COL_COUNT = 9;
   const COL_FIXED = 3;         // No, Nama, Divisi
   const COLS_PER_DATE = 3;     // IN, OUT, Lembur
   const COL_DATE_START = COL_FIXED + 1;
@@ -449,7 +451,8 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.getRange(3, COL_SUMMARY_START + 2).setValue('Telat');
   sheet.getRange(3, COL_SUMMARY_START + 4).setValue('Lembur');
   sheet.getRange(3, COL_SUMMARY_START + 6).setValue('Alpha');
-  sheet.getRange(3, COL_SUMMARY_START + 7).setValue('Izin');
+  sheet.getRange(3, COL_SUMMARY_START + 7).setValue('Izin\n(Potong Gaji)');
+  sheet.getRange(3, COL_SUMMARY_START + 8).setValue('Sakit\n(Tdk Potong)');
 
   // ── Baris 4: sub-header IN / OUT / Lembur & sub-header Summary ──
   period.dates.forEach((d, i) => {
@@ -462,7 +465,7 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
-    'JUMLAH', 'JUMLAH'
+    'JUMLAH', 'JUMLAH', 'JUMLAH'
   ]]);
 
   // ── Format header baris 3-4 ──
@@ -528,7 +531,9 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
           stBg = '#fee2e2'; stFg = '#b91c1c';
         } else if (stLow.includes('off') || stLow.includes('libur')) {
           stBg = '#dcfce7'; stFg = '#15803d';
-        } else if (stLow.includes('izin') || stLow.includes('cuti') || stLow.includes('sakit')) {
+        } else if (stLow.includes('sakit')) {
+          stBg = '#dbeafe'; stFg = '#1d4ed8';
+        } else if (stLow.includes('izin') || stLow.includes('cuti')) {
           stBg = '#fef3c7'; stFg = '#b45309';
         }
         row.push(stText, '', '');
@@ -556,12 +561,12 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       fws.push('normal', 'normal', lemTxt ? 'bold' : 'normal');
     });
 
-    // Kolom ringkasan: Hadir(jumlah, total) | Telat(jumlah, total) | Lembur(jumlah, total) | Alpha(jumlah) | Izin(jumlah)
+    // Kolom ringkasan: Hadir(jumlah, total) | Telat(jumlah, total) | Lembur(jumlah, total) | Alpha(jumlah) | Izin(jumlah) | Sakit(jumlah)
     row.push(
       u.hadir,  fmtDetik(u.kerjaDetik),
       u.telatCount, fmtDetik(u.telatDetik),
       u.lembur, fmtDetik(u.lemburDetik),
-      u.alpha,  u.izin
+      u.alpha,  u.izin, u.sakit
     );
     for (let s = 0; s < SUMMARY_COL_COUNT; s++) {
       bgs.push(zebraBg); fgs.push('#0f172a'); fws.push('normal');
@@ -639,7 +644,7 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
     .setFontColor('#991b1b').setFontStyle('italic');
 
   // Baris 3-4: grouped header persis Rekap Presensi
-  const TOTAL_COLS = 11; // No, Nama, Divisi + 8 summary cols
+  const TOTAL_COLS = 12; // No, Nama, Divisi + 9 summary cols
   sheet.getRange(3, 1, 2, 1).mergeVertically();
   sheet.getRange(3, 2, 2, 1).mergeVertically();
   sheet.getRange(3, 3, 2, 1).mergeVertically();
@@ -649,13 +654,13 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
 
   sheet.getRange(3, 1, 1, TOTAL_COLS).setValues([[
     'No', 'Nama', 'Divisi',
-    'Hadir', '', 'Telat', '', 'Lembur', '', 'Alpha', 'Izin'
+    'Hadir', '', 'Telat', '', 'Lembur', '', 'Alpha', 'Izin\n(Potong Gaji)', 'Sakit\n(Tdk Potong)'
   ]]);
-  sheet.getRange(4, 4, 1, 8).setValues([[
+  sheet.getRange(4, 4, 1, 9).setValues([[
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
-    'JUMLAH', 'JUMLAH'
+    'JUMLAH', 'JUMLAH', 'JUMLAH'
   ]]);
 
   sheet.getRange(3, 1, 2, TOTAL_COLS)
@@ -665,7 +670,7 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
     .setWrap(true)
     .setBackground('#1e3a5f')
     .setFontColor('#ffffff');
-  sheet.getRange(4, 4, 1, 8).setBackground('#e2e8f0').setFontColor('#0f172a');
+  sheet.getRange(4, 4, 1, 9).setBackground('#e2e8f0').setFontColor('#0f172a');
 
   if (!users || users.length === 0) return;
 
@@ -674,7 +679,7 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
     u.hadir,      fmtDetik(u.kerjaDetik),
     u.telatCount, fmtDetik(u.telatDetik),
     u.lembur,     fmtDetik(u.lemburDetik),
-    u.alpha,      u.izin
+    u.alpha,      u.izin, u.sakit
   ]);
 
   sheet.getRange(5, 1, rows.length, TOTAL_COLS)
@@ -691,7 +696,7 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
   sheet.setColumnWidth(1, 40);
   sheet.setColumnWidth(2, 130);
   sheet.setColumnWidth(3, 110);
-  [75, 125, 75, 125, 75, 125, 75, 75].forEach((w, i) => sheet.setColumnWidth(4 + i, w));
+  [75, 125, 75, 125, 75, 125, 75, 95, 95].forEach((w, i) => sheet.setColumnWidth(4 + i, w));
   sheet.setRowHeight(3, 30);
   sheet.setRowHeight(4, 34);
   sheet.setFrozenColumns(3);
@@ -727,7 +732,7 @@ function writeIzinSheet(ss, leaveData) {
   sheet.setFrozenColumns(0);
   SpreadsheetApp.flush();
 
-  const TOTAL_COLS = 9;
+  const TOTAL_COLS = 10;
 
   // Expand columns if needed
   const currentCols = sheet.getMaxColumns();
@@ -738,7 +743,7 @@ function writeIzinSheet(ss, leaveData) {
   // ── Header utama ──
   const headerRange = sheet.getRange(1, 1, 1, TOTAL_COLS);
   headerRange.merge()
-    .setValue('RIWAYAT IZIN KARYAWAN')
+    .setValue('RIWAYAT IZIN & SAKIT KARYAWAN')
     .setBackground('#1e3a5f')
     .setFontColor('#ffffff')
     .setFontWeight('bold')
@@ -749,7 +754,7 @@ function writeIzinSheet(ss, leaveData) {
 
   // ── Baris header kolom ──
   const colHeaders = [
-    'No', 'Nama', 'Divisi', 'Tanggal Izin', 'Keterangan Izin',
+    'No', 'Nama', 'Divisi', 'Tanggal', 'Jenis', 'Keterangan',
     'Status', 'Disetujui/Ditolak Oleh', 'Tanggal Diajukan', 'Bukti Foto'
   ];
   const colHeaderRange = sheet.getRange(2, 1, 1, TOTAL_COLS);
@@ -781,6 +786,10 @@ function writeIzinSheet(ss, leaveData) {
                     ? item.user.division.name
                     : (item.divisi || '-');
     const tglIzin    = item.requestDate || '-';
+    const isSakit    = (item.type || '').toLowerCase() === 'sakit';
+    const jenisLabel = isSakit ? 'Sakit (Tdk Potong Gaji)' : 'Izin (Potong Gaji)';
+    const jenisBg    = isSakit ? '#dbeafe' : '#fef3c7';
+    const jenisFg    = isSakit ? '#1d4ed8' : '#b45309';
     const keterangan = item.reason || '-';
 
     let statusLabel = 'Menunggu';
@@ -794,7 +803,7 @@ function writeIzinSheet(ss, leaveData) {
                           ? API_BASE_URL + '/api/leave-requests/' + item.id + '/photo'
                           : '';
 
-    return { idx, nama, divisi, tglIzin, keterangan, statusLabel, statusBg, approvedBy, diajukanPad, photoUrl, id: item.id };
+    return { idx, nama, divisi, tglIzin, jenisLabel, jenisBg, jenisFg, keterangan, statusLabel, statusBg, approvedBy, diajukanPad, photoUrl, id: item.id };
   });
 
   // Tulis baris data (kecuali kolom foto)
@@ -803,6 +812,7 @@ function writeIzinSheet(ss, leaveData) {
     r.nama,
     r.divisi,
     r.tglIzin,
+    r.jenisLabel,
     r.keterangan,
     r.statusLabel,
     r.approvedBy,
@@ -819,22 +829,23 @@ function writeIzinSheet(ss, leaveData) {
   // Kolom keterangan & nama kiri
   sheet.getRange(3, 2, rows.length, 1).setHorizontalAlignment('left');
   sheet.getRange(3, 3, rows.length, 1).setHorizontalAlignment('left');
-  sheet.getRange(3, 5, rows.length, 1).setHorizontalAlignment('left');
+  sheet.getRange(3, 6, rows.length, 1).setHorizontalAlignment('left');
 
-  // Warna status & hyperlink foto per baris
+  // Zebra, warna jenis, warna status & hyperlink foto per baris
   rows.forEach((r, i) => {
     const rowNum = 3 + i;
-    // Status color
-    sheet.getRange(rowNum, 6).setBackground(r.statusBg).setFontWeight('bold');
-    // Foto hyperlink
-    if (r.photoUrl) {
-      sheet.getRange(rowNum, 9).setFormula(
-        '=HYPERLINK("' + r.photoUrl + '","Lihat Foto")'
-      ).setFontColor('#1d4ed8').setFontWeight('bold');
-    }
-    // Zebra
     if (i % 2 !== 0) {
       sheet.getRange(rowNum, 1, 1, TOTAL_COLS).setBackground('#f0f4ff');
+    }
+    // Jenis color
+    sheet.getRange(rowNum, 5).setBackground(r.jenisBg).setFontColor(r.jenisFg).setFontWeight('bold');
+    // Status color
+    sheet.getRange(rowNum, 7).setBackground(r.statusBg).setFontWeight('bold');
+    // Foto hyperlink
+    if (r.photoUrl) {
+      sheet.getRange(rowNum, 10).setFormula(
+        '=HYPERLINK("' + r.photoUrl + '","Lihat Foto")'
+      ).setFontColor('#1d4ed8').setFontWeight('bold');
     }
   });
 
@@ -842,12 +853,13 @@ function writeIzinSheet(ss, leaveData) {
   sheet.setColumnWidth(1, 40);   // No
   sheet.setColumnWidth(2, 140);  // Nama
   sheet.setColumnWidth(3, 110);  // Divisi
-  sheet.setColumnWidth(4, 110);  // Tgl Izin
-  sheet.setColumnWidth(5, 220);  // Keterangan
-  sheet.setColumnWidth(6, 90);   // Status
-  sheet.setColumnWidth(7, 150);  // Disetujui oleh
-  sheet.setColumnWidth(8, 110);  // Tgl Diajukan
-  sheet.setColumnWidth(9, 90);   // Foto
+  sheet.setColumnWidth(4, 105);  // Tanggal
+  sheet.setColumnWidth(5, 145);  // Jenis
+  sheet.setColumnWidth(6, 220);  // Keterangan
+  sheet.setColumnWidth(7, 90);   // Status
+  sheet.setColumnWidth(8, 150);  // Disetujui oleh
+  sheet.setColumnWidth(9, 110);  // Tgl Diajukan
+  sheet.setColumnWidth(10, 90);  // Foto
 
   sheet.setFrozenRows(2);
   Logger.log('writeIzinSheet selesai: ' + rows.length + ' baris');

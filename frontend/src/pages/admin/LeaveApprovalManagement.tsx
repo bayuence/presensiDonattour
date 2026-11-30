@@ -20,9 +20,11 @@ type LeaveRequestItem = {
   userId: string;
   requestDate: string;
   reason: string;
+  type?: "izin" | "sakit";
   photo: string;
   status: "pending" | "approved" | "rejected";
   adminNote?: string | null;
+  approvedBy?: string | null;
   createdAt: string;
   user?: {
     id: string;
@@ -286,7 +288,7 @@ const LeaveApprovalManagement = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-1.5 mb-1">
+                      <div className="flex items-center gap-1.5 mb-1 flex-wrap">
                         <User size={13} className="text-indigo-500" />
                         <span className="text-sm font-extrabold text-gray-900">
                           {item.user?.name || "Karyawan"}
@@ -296,6 +298,15 @@ const LeaveApprovalManagement = () => {
                             {item.user.division.name}
                           </span>
                         )}
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                            item.type === "sakit"
+                              ? "bg-sky-50 text-sky-700 border-sky-200"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                          }`}
+                        >
+                          {item.type === "sakit" ? "🤒 Sakit (Tidak Potong Gaji)" : "📋 Izin (Potong Gaji)"}
+                        </span>
                       </div>
                       <p className="text-xs font-bold text-indigo-600">
                         Tanggal Izin: {fmtDate(item.requestDate)}

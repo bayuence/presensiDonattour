@@ -2165,7 +2165,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
   const monthStr = String(req.query.month || defaultMonth);
   const divisionId = req.query.divisionId ? String(req.query.divisionId) : null;
 
-  const cacheKey = `reports:monthly-detail-v5:${monthStr}:${divisionId || 'all'}`;
+  const cacheKey = `reports:monthly-detail-v6:${monthStr}:${divisionId || 'all'}`;
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
 
@@ -2226,13 +2226,14 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
         `SELECT "userId", "date", "note", "status", "durationMinutes", "checkOutTime" FROM "Overtime" WHERE "date" IN (${dateListSql})`
       ).catch(() => []) : Promise.resolve([])) as Promise<any[]>,
       (dateListSql.length > 0 ? prisma.$queryRawUnsafe(
-        `SELECT "userId", "requestDate" FROM "LeaveRequest" WHERE "status" = 'approved' AND "requestDate" IN (${dateListSql})`
+        `SELECT "userId", "requestDate", "type" FROM "LeaveRequest" WHERE "status" = 'approved' AND "requestDate" IN (${dateListSql})`
       ).catch(() => []) : Promise.resolve([])) as Promise<any[]>,
     ]);
 
-    const approvedLeaveMap: Record<string, boolean> = {};
+    // Map: key = userId_date → type ('izin' | 'sakit')
+    const approvedLeaveMap: Record<string, string> = {};
     for (const lv of approvedLeaves) {
-      approvedLeaveMap[`${lv.userId}_${lv.requestDate}`] = true;
+      approvedLeaveMap[`${lv.userId}_${lv.requestDate}`] = lv.type || 'izin';
     }
 
     const overtimeMap: Record<string, { status: string; note: string | null; durationMinutes?: number; checkOutTime?: string }> = {};
@@ -2310,6 +2311,8 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
       let totalLateSeconds = 0;    // Akumulasi detik telat
       let totalEarlySeconds = 0;   // Akumulasi detik lebih awal
       let totalOff = 0;            // Hari libur terjadwal
+      let totalIzin = 0;           // Izin (potong gaji)
+      let totalSakit = 0;          // Sakit (tidak potong gaji)
       let totalAbsent = 0;         // MANGKIR (terjadwal kerja tapi tidak hadir)
       let totalUnscheduled = 0;    // Belum dijadwalkan / Karyawan baru
       let totalUpcomingWork = 0;   // Terjadwal di masa depan
@@ -2334,7 +2337,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
           Boolean(shift.description && shift.description.toUpperCase().includes('EVENT'))
         ) : false;
 
-        const isApprovedLeave = Boolean(approvedLeaveMap[`${u.id}_${dateStr}`]);
+        const isApprovedLeave = approvedLeaveMap[`${u.id}_${dateStr}`]; // string type or undefined
         const isBeforeJoin = dateStr < userCreatedDateStr;
         const isFuture = dateStr > todayWibStr;
         const isToday = dateStr === todayWibStr;
@@ -2355,10 +2358,13 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
         let status: 'present' | 'off' | 'absent' | 'unscheduled' | 'upcoming' | 'no_out' = 'unscheduled';
         let statusText = 'Belum Ada Jadwal';
 
-        // KASUS 0: IZIN YANG SUDAH DISETUJUI ADMIN (hanya yang status === 'approved')
+        // KASUS 0: IZIN/SAKIT YANG SUDAH DISETUJUI ADMIN (hanya yang status === 'approved')
         if (isApprovedLeave && !att.in) {
+          const leaveType = approvedLeaveMap[`${u.id}_${dateStr}`] || 'izin';
           status = 'off';
-          statusText = 'IZIN';
+          statusText = leaveType === 'sakit' ? 'SAKIT' : 'IZIN';
+          if (leaveType === 'sakit') totalSakit++;
+          else totalIzin++;
           totalOff++;
         }
         // KASUS 1: KARYAWAN BELUM MASUK ATAU BELUM ADA JADWAL
@@ -2569,6 +2575,8 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
           totalLateSeconds,
           totalEarlySeconds,
           totalOff,
+          totalIzin,
+          totalSakit,
           totalAbsent,
           totalUnscheduled,
           totalUpcomingWork,
@@ -3270,6 +3278,7 @@ const ensureLeaveRequestTable = async () => {
       "reason" TEXT NOT NULL,
       "photo" TEXT NOT NULL,
       "status" TEXT NOT NULL DEFAULT 'pending',
+      "type" TEXT NOT NULL DEFAULT 'izin',
       "adminNote" TEXT,
       "approvedBy" TEXT,
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -3280,6 +3289,15 @@ const ensureLeaveRequestTable = async () => {
   await prisma.$executeRawUnsafe(`
     ALTER TABLE "LeaveRequest" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT;
   `).catch(() => {});
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "LeaveRequest" ADD COLUMN IF NOT EXISTS "type" TEXT NOT NULL DEFAULT 'izin';
+  `).catch(() => {});
+  // Set type otomatis berdasarkan kata kunci di reason untuk record lama
+  await prisma.$executeRawUnsafe(`
+    UPDATE "LeaveRequest" SET "type" = 'sakit'
+    WHERE "type" = 'izin'
+      AND (LOWER("reason") LIKE '%sakit%' OR LOWER("reason") LIKE '%demam%' OR LOWER("reason") LIKE '%rawat%' OR LOWER("reason") LIKE '%rumah sakit%');
+  `).catch(() => {});
   leaveTableInitialized = true;
 };
 
@@ -3289,7 +3307,7 @@ app.get('/api/leave-requests', async (req, res) => {
   try {
     await ensureLeaveRequestTable();
     const cols = includePhoto === 'false'
-      ? `"id", "userId", "requestDate", "reason", "status", "adminNote", "approvedBy", "createdAt", "updatedAt"`
+      ? `"id", "userId", "requestDate", "reason", "type", "status", "adminNote", "approvedBy", "createdAt", "updatedAt"`
       : `*`;
 
     let rows: any[] = [];
@@ -3371,7 +3389,8 @@ app.get('/api/leave-requests/:id/photo', async (req, res) => {
 
 // POST /api/leave-requests
 app.post('/api/leave-requests', async (req, res) => {
-  const { userId, requestDate, reason, photo } = req.body;
+  const { userId, requestDate, reason, photo, type } = req.body;
+  const leaveType: string = (type === 'sakit') ? 'sakit' : 'izin';
 
   if (!userId || !requestDate || !reason || !photo) {
     return res.status(400).json({
@@ -3387,8 +3406,8 @@ app.post('/api/leave-requests', async (req, res) => {
     const now = new Date();
 
     await prisma.$executeRaw`
-      INSERT INTO "LeaveRequest" ("id", "userId", "requestDate", "reason", "photo", "status", "createdAt", "updatedAt")
-      VALUES (${id}, ${String(userId)}, ${String(requestDate)}, ${String(reason)}, ${String(photo)}, 'pending', ${now}, ${now})
+      INSERT INTO "LeaveRequest" ("id", "userId", "requestDate", "reason", "photo", "status", "type", "createdAt", "updatedAt")
+      VALUES (${id}, ${String(userId)}, ${String(requestDate)}, ${String(reason)}, ${String(photo)}, 'pending', ${leaveType}, ${now}, ${now})
     `;
 
     const user = await prisma.user.findUnique({
@@ -3407,13 +3426,14 @@ app.post('/api/leave-requests', async (req, res) => {
         year: 'numeric',
       });
       const waMsg =
-        `📝 *PENGAJUAN IZIN KARYAWAN*\n\n` +
+        `📝 *PENGAJUAN ${leaveType === 'sakit' ? 'SAKIT' : 'IZIN'} KARYAWAN*\n\n` +
         `👤 *Nama:* ${user.name}\n` +
         `🏢 *Divisi:* ${user.division?.name || '-'}\n` +
-        `📅 *Tanggal Izin:* ${dateFormatted}\n\n` +
+        `📅 *Tanggal:* ${dateFormatted}\n` +
+        `🏷️ *Jenis:* ${leaveType === 'sakit' ? '🤒 Sakit (tidak potong gaji)' : '📋 Izin (potong gaji)'}\n\n` +
         `💬 *Keterangan:*\n${reason}\n\n` +
         `📸 _Bukti foto telah dilampirkan di aplikasi._\n` +
-        `_Silakan buka menu Pengajuan Izin di aplikasi untuk menyetujui/menolak._`;
+        `_Silakan buka menu Kelola Izin di aplikasi untuk menyetujui/menolak._`;
 
       fetch('https://api.fonnte.com/send', {
         method: 'POST',
@@ -3437,6 +3457,7 @@ app.post('/api/leave-requests', async (req, res) => {
         userId,
         requestDate,
         reason,
+        type: leaveType,
         photo,
         status: 'pending',
         adminNote: null,
@@ -3473,44 +3494,46 @@ app.patch('/api/leave-requests/:id', async (req, res) => {
       WHERE "id" = ${String(id)}
     `;
 
-    // Jika disetujui (approved), cek apakah divisi user memiliki shift IZIN dan update jadwal di tanggal tersebut
+    // Jika disetujui (approved), cek apakah divisi user memiliki shift IZIN/SAKIT dan update jadwal di tanggal tersebut
     if (status === 'approved') {
       const rows = (await prisma.$queryRaw`
         SELECT * FROM "LeaveRequest" WHERE "id" = ${String(id)} LIMIT 1
       `) as any[];
       const leaveReq = rows[0];
       if (leaveReq) {
+        const leaveTypeName: string = leaveReq.type === 'sakit' ? 'SAKIT' : 'IZIN';
         const user = await prisma.user.findUnique({
           where: { id: leaveReq.userId },
           include: { division: { include: { shifts: true } } },
         });
         const shifts = user?.division?.shifts || [];
-        // Prioritaskan shift yang bernama 'IZIN'
-        let izinShift = shifts.find((s) => s.name.toUpperCase().includes('IZIN'));
+        // Cari shift sesuai jenis (SAKIT atau IZIN)
+        let targetShift = shifts.find((s) => s.name.toUpperCase().includes(leaveTypeName));
 
-        // Jika belum ada shift IZIN di divisi ini, otomatis buatkan shift 'IZIN' (00:00 - 00:00)
-        if (!izinShift && user?.divisionId) {
+        // Jika belum ada shift di divisi ini, otomatis buatkan
+        if (!targetShift && user?.divisionId) {
           try {
-            izinShift = await prisma.shift.create({
+            targetShift = await prisma.shift.create({
               data: {
-                name: 'IZIN',
-                description: 'Izin',
+                name: leaveTypeName,
+                description: leaveTypeName === 'SAKIT' ? 'Sakit (tidak potong gaji)' : 'Izin (potong gaji)',
                 checkInTime: '00:00',
                 checkOutTime: '00:00',
                 divisionId: user.divisionId,
               },
             });
           } catch (e) {
-            console.error('Error creating IZIN shift:', e);
+            console.error(`Error creating ${leaveTypeName} shift:`, e);
           }
         }
 
         // Fallback jika pembuatan shift gagal: gunakan shift 00:00 / OFF
-        if (!izinShift) {
-          izinShift =
+        if (!targetShift) {
+          targetShift =
             shifts.find((s) => s.checkInTime === '00:00' && s.checkOutTime === '00:00') ||
             shifts.find((s) => s.name.toUpperCase().includes('OFF') || s.name.toUpperCase().includes('LIBUR'));
         }
+        const izinShift = targetShift;
 
         if (izinShift) {
           const existingSchedule = await prisma.schedule.findFirst({
@@ -3543,7 +3566,10 @@ app.patch('/api/leave-requests/:id', async (req, res) => {
           where: {
             userId: leaveReq.userId,
             date: leaveReq.requestDate,
-            shift: { name: { contains: 'IZIN', mode: 'insensitive' } },
+            OR: [
+              { shift: { name: { contains: 'IZIN', mode: 'insensitive' } } },
+              { shift: { name: { contains: 'SAKIT', mode: 'insensitive' } } },
+            ],
           },
         }).catch(() => {});
       }

@@ -21,6 +21,7 @@ type LeaveRequest = {
   userId: string;
   requestDate: string;
   reason: string;
+  type?: "izin" | "sakit";
   photo: string;
   status: "pending" | "approved" | "rejected";
   adminNote?: string | null;
@@ -34,6 +35,7 @@ const LeaveRequestPage = () => {
   const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
 
   const [requestDate, setRequestDate] = useState(todayStr);
+  const [leaveType, setLeaveType] = useState<"izin" | "sakit">("izin");
   const [reason, setReason] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoSizeKb, setPhotoSizeKb] = useState<number>(0);
@@ -160,13 +162,15 @@ const LeaveRequestPage = () => {
           userId: user!.id,
           requestDate,
           reason: reason.trim(),
+          type: leaveType,
           photo,
         }),
       });
       const data = await res.json();
       if (data.success) {
-        setSuccessMsg("Pengajuan izin berhasil dikirim!");
+        setSuccessMsg(`Pengajuan ${leaveType === "sakit" ? "sakit" : "izin"} berhasil dikirim!`);
         setReason("");
+        setLeaveType("izin");
         setPhoto(null);
         setPhotoSizeKb(0);
         fetchRequests();
@@ -267,6 +271,43 @@ const LeaveRequestPage = () => {
             {successMsg}
           </div>
         )}
+
+        {/* Jenis Pengajuan: Izin vs Sakit */}
+        <div>
+          <label className="block text-xs font-bold text-gray-700 mb-1.5">
+            Jenis Pengajuan <span className="text-red-500">*</span>
+          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setLeaveType("izin")}
+              className={`p-3 rounded-xl border text-left transition-all ${
+                leaveType === "izin"
+                  ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200"
+                  : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+              }`}
+            >
+              <div className="text-xs font-extrabold text-gray-900">📋 Izin</div>
+              <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
+                Potong gaji
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeaveType("sakit")}
+              className={`p-3 rounded-xl border text-left transition-all ${
+                leaveType === "sakit"
+                  ? "bg-sky-50 border-sky-500 ring-2 ring-sky-200"
+                  : "bg-gray-50 border-gray-200 hover:bg-gray-100"
+              }`}
+            >
+              <div className="text-xs font-extrabold text-gray-900">🤒 Sakit</div>
+              <div className="text-[10px] font-semibold text-sky-700 mt-0.5">
+                Tidak potong gaji
+              </div>
+            </button>
+          </div>
+        </div>
 
         {/* Tanggal */}
         <div>
@@ -447,9 +488,20 @@ const LeaveRequestPage = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-xs font-bold text-indigo-600">
-                        {fmtDate(item.requestDate)}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-bold text-indigo-600">
+                          {fmtDate(item.requestDate)}
+                        </p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            item.type === "sakit"
+                              ? "bg-sky-50 text-sky-700 border-sky-200"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                          }`}
+                        >
+                          {item.type === "sakit" ? "🤒 Sakit (Tidak Potong Gaji)" : "📋 Izin (Potong Gaji)"}
+                        </span>
+                      </div>
                       <p className="text-[10px] text-gray-400 mt-0.5">
                         {new Date(item.createdAt).toLocaleString("id-ID", {
                           day: "numeric",
