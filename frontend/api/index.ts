@@ -51,22 +51,32 @@ const notifyGoogleSheet = () => {
 };
 
 // Utility untuk memanggil Google Apps Script Webhook khusus Rekap Presensi Bulanan
-const notifyPresensiGoogleSheet = () => {
+const notifyPresensiGoogleSheet = async () => {
   const webhookUrl = process.env.PRESENSI_SHEET_WEBHOOK_URL;
-  if (webhookUrl) {
-    fetch(webhookUrl, { method: 'POST' }).catch(err => console.error('Presensi Sheet Webhook error:', err));
+  if (!webhookUrl) return;
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch (err) {
+    console.error('Presensi Sheet Webhook error:', err);
   }
 };
 
 // Utility untuk memanggil Google Apps Script Webhook khusus Rekap Konten
-const notifyKontenGoogleSheet = (bulan?: string) => {
+const notifyKontenGoogleSheet = async (bulan?: string) => {
   const webhookUrl = process.env.KONTEN_SHEET_WEBHOOK_URL;
-  if (webhookUrl) {
-    fetch(webhookUrl, {
+  if (!webhookUrl) return;
+  try {
+    await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bulan }),
-    }).catch(err => console.error('Konten Sheet Webhook error:', err));
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch (err) {
+    console.error('Konten Sheet Webhook error:', err);
   }
 };
 
@@ -3798,7 +3808,7 @@ app.post('/api/konten', async (req, res) => {
       data: { userId, tanggal, platform, jenis, link, feeKonten, totalFee, catatan, isFyp: false, feeFyp: 0 },
       include: { user: { select: { name: true, division: { select: { name: true } } } } },
     });
-    notifyKontenGoogleSheet(tanggal.slice(0, 7));
+    await notifyKontenGoogleSheet(tanggal.slice(0, 7));
     res.json({ success: true, record });
   } catch (error) {
     console.error(error);
@@ -3839,7 +3849,7 @@ app.put('/api/konten/:id', async (req, res) => {
       },
       include: { user: { select: { name: true, division: { select: { name: true } } } } },
     });
-    notifyKontenGoogleSheet((tanggal ?? existing.tanggal).slice(0, 7));
+    await notifyKontenGoogleSheet((tanggal ?? existing.tanggal).slice(0, 7));
     res.json({ success: true, record });
   } catch (error) {
     console.error(error);
@@ -3868,7 +3878,7 @@ app.put('/api/konten/:id/fyp', async (req, res) => {
       data: { isFyp: true, views: Number(views), feeFyp, totalFee },
       include: { user: { select: { name: true, division: { select: { name: true } } } } },
     });
-    notifyKontenGoogleSheet(existing.tanggal.slice(0, 7));
+    await notifyKontenGoogleSheet(existing.tanggal.slice(0, 7));
     res.json({ success: true, record });
   } catch (error) {
     console.error(error);
@@ -3881,7 +3891,7 @@ app.delete('/api/konten/:id', async (req, res) => {
   const { id } = req.params;
   try {
     const deleted = await prisma.kontenRecord.delete({ where: { id } });
-    notifyKontenGoogleSheet(deleted.tanggal.slice(0, 7));
+    await notifyKontenGoogleSheet(deleted.tanggal.slice(0, 7));
     res.json({ success: true });
   } catch (error) {
     console.error(error);
