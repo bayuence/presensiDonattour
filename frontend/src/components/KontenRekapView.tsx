@@ -26,6 +26,12 @@ export interface HariData {
   items: HariItem[];
 }
 
+export interface DayColumn {
+  date: string;
+  day: number;
+  monthShort: string;
+}
+
 export interface UserRekap {
   userId: string;
   nama: string;
@@ -38,7 +44,7 @@ export interface UserRekap {
   totalFeeKonten: number;
   totalFeeFyp: number;
   totalFee: number;
-  harian: Record<number, HariData>;
+  harian: Record<string, HariData>;
 }
 
 const medals = ['🥇', '🥈', '🥉'];
@@ -52,14 +58,20 @@ const parseTitik = (val: string) => Number(val.replace(/\D/g, '')) || 0;
 export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean }) {
   const { user } = useAuth();
   const nowDate = new Date();
-  const [bulan, setBulan] = useState(`${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`);
+  // Periode gajian: tgl 10 bulan terpilih s/d tgl 9 bulan berikutnya.
+  // Jika hari ini tgl 1-9, periode yang sedang berjalan adalah bulan lalu.
+  const activePeriodDate = nowDate.getDate() < 10
+    ? new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1)
+    : new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
+  const [bulan, setBulan] = useState(`${activePeriodDate.getFullYear()}-${String(activePeriodDate.getMonth() + 1).padStart(2, '0')}`);
   const [data, setData] = useState<UserRekap[]>([]);
-  const [daysInMonth, setDaysInMonth] = useState(30);
+  const [days, setDays] = useState<DayColumn[]>([]);
+  const [periodInfo, setPeriodInfo] = useState<{ startDate: string; endDate: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
-  const [selectedCell, setSelectedCell] = useState<{ nama: string; divisi: string; day: number; items: HariItem[] } | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{ nama: string; divisi: string; dateLabel: string; items: HariItem[] } | null>(null);
   const [editingItem, setEditingItem] = useState<HariItem | null>(null);
   const [editForm, setEditForm] = useState({ tanggal: '', platform: 'TIKTOK', jenis: 'VIDEO', link: '', catatan: '', isFyp: false, viewsStr: '' });
   const [savingEdit, setSavingEdit] = useState(false);
@@ -71,7 +83,10 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
       const json = await res.json();
       if (json.success) {
         setData(json.data);
-        setDaysInMonth(json.daysInMonth);
+        setDays(json.days || []);
+        if (json.startDate && json.endDate) {
+          setPeriodInfo({ startDate: json.startDate, endDate: json.endDate });
+        }
       }
     } catch (e) { console.error(e); }
     setLoading(false);
@@ -174,20 +189,27 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            type="month"
-            value={bulan}
-            onChange={e => setBulan(e.target.value)}
-            className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-yellow-400"
-          />
-          {isAdmin && (
-            <button
-              onClick={exportCsv}
-              className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 transition-colors shrink-0"
-            >
-              <Download size={14} /> CSV
-            </button>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <input
+              type="month"
+              value={bulan}
+              onChange={e => setBulan(e.target.value)}
+              className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-yellow-400"
+            />
+            {isAdmin && (
+              <button
+                onClick={exportCsv}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 transition-colors shrink-0"
+              >
+                <Download size={14} /> CSV
+              </button>
+            )}
+          </div>
+          {periodInfo && (
+            <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/70 rounded-lg px-2.5 py-1 inline-block">
+              Periode Cut-off: {days[0]?.day} {days[0]?.monthShort} – {days[days.length - 1]?.day} {days[days.length - 1]?.monthShort} ({periodInfo.startDate} s/d {periodInfo.endDate})
+            </p>
           )}
         </div>
       </div>
@@ -290,8 +312,11 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
                     <th className="text-center px-2 py-2.5 font-bold text-gray-500 w-7">#</th>
                     <th className="text-left px-2.5 py-2.5 font-bold text-gray-700 min-w-[105px] max-w-[130px] sticky left-0 bg-gray-50 z-10 border-r border-gray-100">Nama</th>
                     <th className="text-left px-2.5 py-2.5 font-bold text-gray-600 min-w-[85px] max-w-[110px]">Divisi</th>
-                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
-                      <th key={d} className="text-center px-1 py-2.5 font-bold text-gray-400 min-w-[26px]">{d}</th>
+                    {days.map(d => (
+                      <th key={d.date} className="text-center px-1 py-2 font-bold text-gray-500 min-w-[30px] leading-tight">
+                        <div>{d.day}</div>
+                        <div className="text-[9px] font-medium text-gray-400">{d.monthShort}</div>
+                      </th>
                     ))}
                     <th className="text-center px-2 py-2.5 font-bold text-gray-700 whitespace-nowrap">Total</th>
                     <th className="text-center px-1.5 py-2.5 font-bold text-blue-600"><Video size={12} className="inline" /></th>
@@ -344,17 +369,17 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
                         </td>
                         <td className="px-2.5 py-2 text-gray-600 max-w-[110px] truncate">{u.divisi}</td>
 
-                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                          const hari = u.harian[d];
+                        {days.map(d => {
+                          const hari = u.harian[d.date];
                           return (
-                            <td key={d} className="text-center px-0.5 py-2">
+                            <td key={d.date} className="text-center px-0.5 py-2">
                               {hari ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setSelectedUserId(u.userId);
-                                    setSelectedCell({ nama: u.nama, divisi: u.divisi, day: d, items: hari.items });
+                                    setSelectedCell({ nama: u.nama, divisi: u.divisi, dateLabel: `${d.day} ${d.monthShort} (${d.date})`, items: hari.items });
                                   }}
                                   className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-black transition-transform hover:scale-110 cursor-pointer ${
                                     hari.fyp
@@ -363,7 +388,7 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
                                         ? 'bg-blue-500 text-white'
                                         : 'bg-pink-400 text-white'
                                   }`}
-                                  title={`Klik untuk lihat detail tanggal ${d}`}
+                                  title={`Klik untuk lihat detail ${d.day} ${d.monthShort}`}
                                 >
                                   {hari.fyp ? '🔥' : hari.jenis === 'VIDEO' ? 'V' : 'F'}
                                 </button>
@@ -386,7 +411,7 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
                 <tfoot>
                   <tr className="bg-gray-50 border-t-2 border-gray-200">
                     <td colSpan={3} className="px-2.5 py-2.5 font-black text-gray-700 text-xs">TOTAL</td>
-                    <td colSpan={daysInMonth} />
+                    <td colSpan={days.length} />
                     <td className="text-center px-2 py-2.5 font-black text-gray-900">{totalKontenAll}</td>
                     <td className="text-center px-1.5 py-2.5 text-blue-700 font-black">{data.reduce((s, u) => s + u.totalVideo, 0)}</td>
                     <td className="text-center px-1.5 py-2.5 text-pink-600 font-black">{data.reduce((s, u) => s + u.totalFoto, 0)}</td>
@@ -427,7 +452,7 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
             <div className="flex items-center justify-between mb-3 border-b border-gray-100 pb-2.5">
               <div className="min-w-0 pr-2">
                 <h3 className="font-bold text-gray-900 truncate">{selectedCell.nama}</h3>
-                <p className="text-xs text-gray-500 truncate">{selectedCell.divisi} • Tgl {selectedCell.day} ({bulan})</p>
+                <p className="text-xs text-gray-500 truncate">{selectedCell.divisi} • {selectedCell.dateLabel}</p>
               </div>
               <button onClick={() => { setSelectedCell(null); setEditingItem(null); }} className="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 shrink-0">
                 <X size={18} />

@@ -3889,13 +3889,29 @@ app.delete('/api/konten/:id', async (req, res) => {
   }
 });
 
-// GET /api/konten/rekap?bulan=2024-11 — Rekap semua karyawan selama 1 bulan
+// GET /api/konten/rekap?bulan=2024-11 — Rekap semua karyawan selama 1 periode (tgl 10 s/d tgl 9 bulan depan)
 app.get('/api/konten/rekap', async (req, res) => {
   const { bulan } = req.query as { bulan?: string };
   const now = new Date();
   const target = bulan || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const [year, month] = target.split('-').map(Number);
-  const daysInMonth = new Date(year, month, 0).getDate();
+
+  const BULAN_SINGKAT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const startDt = new Date(year, month - 1, 10);
+  const endDt = new Date(year, month, 9);
+  const startDateStr = `${startDt.getFullYear()}-${pad2(startDt.getMonth() + 1)}-${pad2(startDt.getDate())}`;
+  const endDateStr = `${endDt.getFullYear()}-${pad2(endDt.getMonth() + 1)}-${pad2(endDt.getDate())}`;
+
+  const days: Array<{ date: string; day: number; monthShort: string }> = [];
+  for (let d = new Date(startDt); d <= endDt; d.setDate(d.getDate() + 1)) {
+    days.push({
+      date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+      day: d.getDate(),
+      monthShort: BULAN_SINGKAT[d.getMonth()],
+    });
+  }
+  const daysInMonth = days.length;
 
   try {
     const [users, records] = await Promise.all([
@@ -3907,7 +3923,7 @@ app.get('/api/konten/rekap', async (req, res) => {
         orderBy: { name: 'asc' },
       }),
       prisma.kontenRecord.findMany({
-        where: { tanggal: { startsWith: target } },
+        where: { tanggal: { gte: startDateStr, lte: endDateStr } },
         include: { user: { select: { id: true, name: true, division: { select: { name: true } } } } },
         orderBy: { tanggal: 'asc' },
       }),
@@ -3924,7 +3940,7 @@ app.get('/api/konten/rekap', async (req, res) => {
       totalKonten: number; totalFoto: number; totalVideo: number;
       totalFyp: number; totalViews: number; totalFeeKonten: number;
       totalFeeFyp: number; totalFee: number;
-      harian: Record<number, { konten: number; fyp: boolean; jenis: string; platform: string; items: HariItem[] }>;
+      harian: Record<string, { konten: number; fyp: boolean; jenis: string; platform: string; items: HariItem[] }>;
     }>();
 
     // Inisialisasi semua karyawan aktif agar muncul meski belum setor konten
@@ -3953,7 +3969,7 @@ app.get('/api/konten/rekap', async (req, res) => {
         });
       }
       const u = userMap.get(r.userId)!;
-      const day = parseInt(r.tanggal.split('-')[2]);
+      const dateKey = r.tanggal;
       u.totalKonten++;
       if (r.jenis === 'FOTO') u.totalFoto++; else u.totalVideo++;
       if (r.isFyp) { u.totalFyp++; u.totalViews += r.views ?? 0; }
@@ -3961,7 +3977,7 @@ app.get('/api/konten/rekap', async (req, res) => {
       u.totalFeeFyp += r.feeFyp;
       u.totalFee += r.totalFee;
 
-      const existingHari = u.harian[day];
+      const existingHari = u.harian[dateKey];
       const item: HariItem = {
         id: r.id, tanggal: r.tanggal, platform: r.platform, jenis: r.jenis,
         link: r.link, feeKonten: r.feeKonten, isFyp: r.isFyp, views: r.views,
@@ -3972,7 +3988,7 @@ app.get('/api/konten/rekap', async (req, res) => {
         existingHari.fyp = existingHari.fyp || r.isFyp;
         existingHari.items.push(item);
       } else {
-        u.harian[day] = {
+        u.harian[dateKey] = {
           konten: 1,
           fyp: r.isFyp,
           jenis: r.jenis,
@@ -3991,7 +4007,10 @@ app.get('/api/konten/rekap', async (req, res) => {
     res.json({
       success: true,
       bulan: target,
+      startDate: startDateStr,
+      endDate: endDateStr,
       daysInMonth,
+      days,
       data: sorted,
     });
   } catch (error) {
