@@ -202,7 +202,7 @@ function syncPresensi() {
           divisi:  userMap[uid].divisi,
           status:  d.statusText || d.status || '-',
           checkIn:         d.inTime        || '',
-          checkOut:        d.actualOutTime || d.outTime || '',
+          checkOut:        d.outTime || d.actualOutTime || '',
           diffText:        d.diffText      || '',
           outDiffText:     d.outDiffText   || '',
           lateMinutes:     lateMin,
@@ -549,8 +549,10 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       let outTxt = outTime ? outTime : '-';
       if (rec.outDiffText && rec.outDiffText.trim()) outTxt += '\n' + rec.outDiffText;
 
-      // Kolom Lembur
-      const lemTxt = (rec.isOvertime && rec.overtimeSeconds > 0) ? '🔥 ' + fmtDetik(rec.overtimeSeconds) : '';
+      // Kolom Lembur: jika disetujui admin, tampilkan jam terakhir OUT + durasi lembur di bawahnya
+      const lemTxt = (rec.isOvertime && rec.overtimeSeconds > 0)
+        ? (outTime ? outTime + '\n' : '') + '🔥 +' + fmtDetik(rec.overtimeSeconds)
+        : '';
 
       row.push(inTxt, outTxt, lemTxt);
       bgs.push(zebraBg, zebraBg, zebraBg);
