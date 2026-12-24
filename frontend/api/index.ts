@@ -3746,9 +3746,8 @@ const getOrCreateFeeSettings = async () => {
 
 const hitungFeeFyp = (views: number, settings: { fypRatePerView: number; fypMinViews: number }) => {
   if (views < settings.fypMinViews) return 0;
-  const kelipatan10k = Math.floor(views / 10000);
-  const bonusPer10k = settings.fypRatePerView * 10000;
-  return kelipatan10k * bonusPer10k;
+  // Bonus FYP flat 1x per konten (tidak ada perkalian kelipatan views)
+  return Math.round(settings.fypRatePerView * 10000);
 };
 
 // GET /api/fee-settings — Ambil pengaturan fee (atau buat default jika belum ada)
@@ -3823,7 +3822,14 @@ app.put('/api/konten/:id', async (req, res) => {
 
     const nextIsFyp = isFyp !== undefined ? Boolean(isFyp) : existing.isFyp;
     const nextViews = nextIsFyp ? (views !== undefined ? Number(views) : (existing.views ?? 0)) : null;
-    const feeFyp = nextIsFyp && nextViews ? hitungFeeFyp(nextViews, settings) : 0;
+    if (nextIsFyp && (nextViews ?? 0) < settings.fypMinViews) {
+      res.status(400).json({
+        success: false,
+        error: `Minimal ${settings.fypMinViews.toLocaleString('id-ID')} views untuk memenuhi syarat FYP.`,
+      });
+      return;
+    }
+    const feeFyp = nextIsFyp && nextViews !== null ? hitungFeeFyp(nextViews, settings) : 0;
     const totalFee = feeKonten + feeFyp;
 
     const record = await prisma.kontenRecord.update({
@@ -3862,6 +3868,17 @@ app.put('/api/konten/:id/fyp', async (req, res) => {
     const settings = await getOrCreateFeeSettings();
     const existing = await prisma.kontenRecord.findUnique({ where: { id } });
     if (!existing) { res.status(404).json({ success: false, error: 'Konten tidak ditemukan' }); return; }
+    if (existing.isFyp) {
+      res.status(400).json({ success: false, error: 'Konten ini sudah pernah diklaim bonus FYP (maksimal 1x klaim per konten).' });
+      return;
+    }
+    if (Number(views) < settings.fypMinViews) {
+      res.status(400).json({
+        success: false,
+        error: `Minimal ${settings.fypMinViews.toLocaleString('id-ID')} views untuk memenuhi syarat FYP.`,
+      });
+      return;
+    }
 
     const feeFyp = hitungFeeFyp(Number(views), settings);
     const totalFee = existing.feeKonten + feeFyp;

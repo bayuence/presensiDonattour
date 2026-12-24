@@ -134,7 +134,7 @@ export default function KontenAtur() {
               <div className="p-1 bg-rose-100 rounded-lg text-rose-600">
                 <TrendingUp size={14} />
               </div>
-              <label className="text-xs font-bold text-gray-700">Bonus per 10.000 Views</label>
+              <label className="text-xs font-bold text-gray-700">Bonus FYP (1× Klaim per Konten)</label>
             </div>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 font-semibold">Rp</span>
@@ -147,7 +147,7 @@ export default function KontenAtur() {
               />
             </div>
             <p className="text-[11px] text-gray-500">
-              10.000 views = <span className="font-bold text-rose-600">{formatRp(fypBonusPer10k)}</span> (kelipatan berlaku otomatis)
+              Flat <span className="font-bold text-rose-600">{formatRp(fypBonusPer10k)}</span> per konten FYP (tidak dikalikan kelipatan views, maks 1× klaim)
             </p>
           </div>
 
@@ -187,15 +187,15 @@ export default function KontenAtur() {
           <span className="font-bold whitespace-nowrap">{formatRp(feeFoto)}</span>
         </div>
         <div className="flex justify-between gap-2 text-gray-700">
-          <span>Video + FYP 10.000 views (1×)</span>
+          <span>Video + FYP (≥ {formatTitik(fypMinViews)} views, 1× klaim)</span>
           <span className="font-bold text-green-700 whitespace-nowrap">{formatRp(feeVideo + fypBonusPer10k)}</span>
         </div>
         <div className="flex justify-between gap-2 text-gray-700">
-          <span>Video + FYP 20.000 views (2×)</span>
-          <span className="font-bold text-green-700 whitespace-nowrap">{formatRp(feeVideo + 2 * fypBonusPer10k)}</span>
+          <span>Video + FYP 20.000+ views (tetap 1× klaim)</span>
+          <span className="font-bold text-green-700 whitespace-nowrap">{formatRp(feeVideo + fypBonusPer10k)}</span>
         </div>
         <div className="flex justify-between gap-2 text-gray-700">
-          <span>Foto + FYP 10.000 views (1×)</span>
+          <span>Foto + FYP (≥ {formatTitik(fypMinViews)} views, 1× klaim)</span>
           <span className="font-bold text-green-700 whitespace-nowrap">{formatRp(feeFoto + fypBonusPer10k)}</span>
         </div>
       </div>

@@ -144,6 +144,8 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
         setEditingItem(null);
         setSelectedCell(null);
         fetchRekap();
+      } else {
+        alert(json.error || 'Gagal menyimpan perubahan konten.');
       }
     } catch (e) { console.error(e); }
     setSavingEdit(false);
@@ -511,9 +513,12 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
                       <input type="text" inputMode="numeric"
                         value={editForm.viewsStr}
                         onChange={e => setEditForm(f => ({ ...f, viewsStr: formatTitik(e.target.value) }))}
-                        placeholder="Contoh: 10.000"
+                        placeholder="Minimal 10.000"
                         className="w-full border border-orange-200 bg-white rounded-xl px-3 py-2 text-sm font-bold text-gray-900"
                       />
+                      <p className="text-[10px] text-orange-700 mt-1">
+                        Bonus FYP hanya berlaku 1× klaim per konten (tidak dikalikan kelipatan views).
+                      </p>
                     </div>
                   )}
                 </div>

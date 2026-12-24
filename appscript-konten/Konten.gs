@@ -350,7 +350,7 @@ function writePendapatanSheet(ss, bulanNama, year, period, users, settings) {
     'Jml Video', 'Fee Video (× Rp ' + feeVideo.toLocaleString('id-ID') + ')',
     'Jml Foto', 'Fee Foto (× Rp ' + feeFoto.toLocaleString('id-ID') + ')',
     'Jml FYP', 'Total Views FYP',
-    'Bonus FYP (Rp ' + bonus10k.toLocaleString('id-ID') + '/10rb view)',
+    'Bonus FYP (Rp ' + bonus10k.toLocaleString('id-ID') + '/konten FYP)',
     'Total Pendapatan'
   ];
 
