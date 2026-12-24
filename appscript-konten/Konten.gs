@@ -252,7 +252,9 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#fef3c7');
   const b1 = sheet.getRange('B1');
   b1.clearDataValidations();
+  SpreadsheetApp.flush();
   b1.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build());
+  SpreadsheetApp.flush();
   b1.setValue(bulanNama).setFontWeight('bold').setBackground('#fef3c7').setHorizontalAlignment('center');
   SpreadsheetApp.flush();
 
@@ -321,6 +323,7 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   for (let c = 4; c <= 3 + period.dates.length; c++) {
     sheet.setColumnWidth(c, 165);
   }
+  sheet.getRange(4, headers.length - 4, plainRows.length, 4).setNumberFormat('#,##0').setHorizontalAlignment('center');
   sheet.getRange(4, headers.length, plainRows.length, 1).setNumberFormat('Rp #,##0').setFontWeight('bold');
   sheet.setFrozenColumns(3);
   sheet.setFrozenRows(3);
@@ -334,7 +337,9 @@ function writePendapatanSheet(ss, bulanNama, year, period, users, settings) {
   sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#d1fae5');
   const b1 = sheet.getRange('B1');
   b1.clearDataValidations();
+  SpreadsheetApp.flush();
   b1.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build());
+  SpreadsheetApp.flush();
   b1.setValue(bulanNama).setFontWeight('bold').setBackground('#d1fae5').setHorizontalAlignment('center');
   SpreadsheetApp.flush();
 
