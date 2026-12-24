@@ -46,27 +46,20 @@ const History = () => {
   const checkedDatesRef = useRef<Set<string>>(new Set());
   const todayStr = getWibDateKey(new Date());
 
-  // Helper untuk menghitung periode penggajian (11 s.d. 10)
+  // Helper untuk menghitung periode bulanan normal (tgl 1 s.d. akhir bulan)
   const getPayrollPeriod = (offset = 0) => {
     const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const day = now.getDate();
-
-    // Jika hari >= 11, siklus gajian bulan ini dimulai dari 11 bulan ini s.d. 10 bulan depan
-    // Jika hari < 11, siklus gajian dimulai dari 11 bulan lalu s.d. 10 bulan ini
-    let baseMonth = day >= 11 ? month : month - 1;
-    baseMonth += offset;
-
-    const start = new Date(year, baseMonth, 11);
-    const end = new Date(year, baseMonth + 1, 10);
+    const start = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+    const lastDay = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+    const end = new Date(start.getFullYear(), start.getMonth(), lastDay);
 
     const pad = (n: number) => String(n).padStart(2, '0');
-    const startKey = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-11`;
-    const endKey = `${end.getFullYear()}-${pad(end.getMonth() + 1)}-10`;
+    const ym = `${start.getFullYear()}-${pad(start.getMonth() + 1)}`;
+    const startKey = `${ym}-01`;
+    const endKey = `${ym}-${pad(lastDay)}`;
 
-    const monthsId = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    const label = `11 ${monthsId[start.getMonth()]} – 10 ${monthsId[end.getMonth()]} ${end.getFullYear()}`;
+    const monthsId = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const label = `1 – ${lastDay} ${monthsId[start.getMonth()]} ${start.getFullYear()}`;
 
     return { start, end, startKey, endKey, label };
   };

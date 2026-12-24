@@ -2,13 +2,13 @@
  * Google Apps Script — Sinkronisasi Rekap Bulanan Presensi Donattour (3 Sheet Tetap)
  * -----------------------------------------------------------------------------------
  * Layout Rekap Presensi:
- *   Baris 3 : No | Nama | Divisi | [←── 10 Nov ──→] | [←── 11 Nov ──→] | ...
+ *   Baris 3 : No | Nama | Divisi | [←── 1 Nov ──→] | [←── 2 Nov ──→] | ...
  *   Baris 4 :              IN  | OUT | Lembur   | IN  | OUT | Lembur  | ...
  *   Baris 5+ : data per karyawan
  *
  * Setiap tanggal = 3 kolom (IN / OUT / Lembur), persis tampilan aplikasi.
  * - "Riwayat Presensi"     = Master Data harian dari API (auto-sync via webhook)
- * - "Rekap Presensi"       = Kalender per tanggal, 3 kol/hari (periode tgl 10 ~ 9)
+ * - "Rekap Presensi"       = Kalender per tanggal, 3 kol/hari (tgl 1 s/d akhir bulan)
  * - "Rekap Telat & Lembur" = Ringkasan per karyawan
  * - Tahun otomatis mengikuti tahun berjalan
  */
@@ -89,8 +89,8 @@ function getSelectedMonthIdx(ss, overrideIdx) {
 }
 
 function getPeriodDates(year, monthIdx) {
-  const start = new Date(year, monthIdx, 10);
-  const end   = new Date(year, monthIdx + 1, 9);
+  const start = new Date(year, monthIdx, 1);
+  const end   = new Date(year, monthIdx + 1, 0);
   const dates = [];
   const cur = new Date(start);
   while (cur <= end) {
@@ -163,26 +163,23 @@ function syncPresensi() {
   const year     = new Date().getFullYear();
   const monthIdx = getSelectedMonthIdx(ss);
   const curYm    = year + '-' + pad(monthIdx + 1);
-  const nd       = new Date(year, monthIdx + 1, 1);
-  const nextYm   = nd.getFullYear() + '-' + pad(nd.getMonth() + 1);
 
-  Logger.log('syncPresensi: ' + curYm + ' & ' + nextYm);
+  Logger.log('syncPresensi: ' + curYm);
 
-  const [resCur, resNext] = UrlFetchApp.fetchAll([
-    { url: API_BASE_URL + '/api/reports/monthly-detail?month=' + curYm,  muteHttpExceptions: true },
-    { url: API_BASE_URL + '/api/reports/monthly-detail?month=' + nextYm, muteHttpExceptions: true }
-  ]);
+  const resCur = UrlFetchApp.fetch(
+    API_BASE_URL + '/api/reports/monthly-detail?month=' + curYm,
+    { muteHttpExceptions: true }
+  );
 
-  let jCur = {}, jNext = {};
-  try { jCur  = JSON.parse(resCur.getContentText());  } catch(e) {}
-  try { jNext = JSON.parse(resNext.getContentText()); } catch(e) {}
+  let jCur = {};
+  try { jCur = JSON.parse(resCur.getContentText()); } catch(e) {}
 
-  Logger.log('API users: ' + ((jCur.users || []).length) + ' + ' + ((jNext.users || []).length));
+  Logger.log('API users: ' + ((jCur.users || []).length));
 
   const userMap = {};
   const records = [];
 
-  [jCur, jNext].forEach(json => {
+  [jCur].forEach(json => {
     (json.users || []).forEach(item => {
       const u   = item.user || {};
       const uid = u.id || u.userId || u.name;

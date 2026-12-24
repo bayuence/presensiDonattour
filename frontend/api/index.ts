@@ -2166,7 +2166,7 @@ app.get('/api/reports/monthly', async (req, res) => {
 });
 
 // GET /api/reports/monthly-detail?month=2026-11&divisionId=...
-// Periode: tgl 11 bulan berjalan s/d tgl 10 bulan berikutnya
+// Periode: tgl 1 s/d akhir bulan terpilih (kalender normal)
 // Return data per user per tanggal: jam in (HH:mm:ss), jam out (HH:mm:ss), diff waktu (- untuk telat, + untuk lebih awal), shift, summary
 app.get('/api/reports/monthly-detail', async (req, res) => {
   const now = new Date();
@@ -2175,7 +2175,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
   const monthStr = String(req.query.month || defaultMonth);
   const divisionId = req.query.divisionId ? String(req.query.divisionId) : null;
 
-  const cacheKey = `reports:monthly-detail-v6:${monthStr}:${divisionId || 'all'}`;
+  const cacheKey = `reports:monthly-detail-v7:${monthStr}:${divisionId || 'all'}`;
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
 
@@ -2183,27 +2183,20 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
     const [year, monthNum] = monthStr.split('-').map(Number);
     const daysInCurrentMonth = new Date(year, monthNum, 0).getDate();
 
-    const nextMonthDate = new Date(year, monthNum, 1);
-    const nextYear = nextMonthDate.getFullYear();
-    const nextMonthNum = nextMonthDate.getMonth() + 1;
-
     // Waktu sekarang dalam WIB (UTC+7)
     const nowUtc = new Date();
     const nowWib = new Date(nowUtc.getTime() + (7 * 3600 * 1000));
     const todayWibStr = `${nowWib.getUTCFullYear()}-${pad(nowWib.getUTCMonth() + 1)}-${pad(nowWib.getUTCDate())}`;
     const currentWibMinutes = nowWib.getUTCHours() * 60 + nowWib.getUTCMinutes();
 
-    // Daftar tanggal periode: 11 s/d akhir bulan ini, lanjut 1 s/d 10 bulan berikutnya
+    // Daftar tanggal periode: tgl 1 s/d akhir bulan terpilih
     const days: string[] = [];
-    for (let d = 11; d <= daysInCurrentMonth; d++) {
+    for (let d = 1; d <= daysInCurrentMonth; d++) {
       days.push(`${year}-${pad(monthNum)}-${pad(d)}`);
     }
-    for (let d = 1; d <= 10; d++) {
-      days.push(`${nextYear}-${pad(nextMonthNum)}-${pad(d)}`);
-    }
 
-    const startUtc = new Date(Date.UTC(year, monthNum - 1, 11, 0, 0, 0) - (7 * 3600 * 1000));
-    const endUtc = new Date(Date.UTC(nextYear, nextMonthNum - 1, 10, 23, 59, 59, 999) - (7 * 3600 * 1000));
+    const startUtc = new Date(Date.UTC(year, monthNum - 1, 1, 0, 0, 0) - (7 * 3600 * 1000));
+    const endUtc = new Date(Date.UTC(year, monthNum - 1, daysInCurrentMonth, 23, 59, 59, 999) - (7 * 3600 * 1000));
 
     const userWhere: any = {};
     if (divisionId) userWhere.divisionId = divisionId;
@@ -2601,7 +2594,7 @@ app.get('/api/reports/monthly-detail', async (req, res) => {
       success: true,
       month: monthStr,
       todayWib: todayWibStr,
-      periodLabel: `${monthStr}-11 s/d ${nextYear}-${pad(nextMonthNum)}-10`,
+      periodLabel: `${monthStr}-01 s/d ${monthStr}-${pad(daysInCurrentMonth)}`,
       days,
       users: userRows,
     };
@@ -3899,7 +3892,7 @@ app.delete('/api/konten/:id', async (req, res) => {
   }
 });
 
-// GET /api/konten/rekap?bulan=2024-11 — Rekap semua karyawan selama 1 periode (tgl 10 s/d tgl 9 bulan depan)
+// GET /api/konten/rekap?bulan=2024-11 — Rekap semua karyawan selama 1 bulan penuh (tgl 1 s/d akhir bulan)
 app.get('/api/konten/rekap', async (req, res) => {
   const { bulan } = req.query as { bulan?: string };
   const now = new Date();
@@ -3908,17 +3901,16 @@ app.get('/api/konten/rekap', async (req, res) => {
 
   const BULAN_SINGKAT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   const pad2 = (n: number) => String(n).padStart(2, '0');
-  const startDt = new Date(year, month - 1, 10);
-  const endDt = new Date(year, month, 9);
-  const startDateStr = `${startDt.getFullYear()}-${pad2(startDt.getMonth() + 1)}-${pad2(startDt.getDate())}`;
-  const endDateStr = `${endDt.getFullYear()}-${pad2(endDt.getMonth() + 1)}-${pad2(endDt.getDate())}`;
+  const lastDay = new Date(year, month, 0).getDate();
+  const startDateStr = `${year}-${pad2(month)}-01`;
+  const endDateStr = `${year}-${pad2(month)}-${pad2(lastDay)}`;
 
   const days: Array<{ date: string; day: number; monthShort: string }> = [];
-  for (let d = new Date(startDt); d <= endDt; d.setDate(d.getDate() + 1)) {
+  for (let d = 1; d <= lastDay; d++) {
     days.push({
-      date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
-      day: d.getDate(),
-      monthShort: BULAN_SINGKAT[d.getMonth()],
+      date: `${year}-${pad2(month)}-${pad2(d)}`,
+      day: d,
+      monthShort: BULAN_SINGKAT[month - 1],
     });
   }
   const daysInMonth = days.length;

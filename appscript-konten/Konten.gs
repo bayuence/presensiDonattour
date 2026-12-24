@@ -6,7 +6,7 @@
  * - "Rekap Pendapatan"      = Membaca langsung dari "Riwayat Upload Konten"
  * - Pilihan Bulan (B1: Januari–Desember) ada di "Rekap Konten" & "Rekap Pendapatan"
  * - Tahun otomatis mengikuti tahun berjalan saat ini (tanpa perlu pilih tahun)
- * - Periode Cut-off Gajian: Tanggal 10 bulan terpilih s/d Tanggal 9 bulan berikutnya
+ * - Periode: Tanggal 1 s/d Tanggal akhir bulan terpilih (kalender normal)
  */
 
 const API_BASE_URL = 'https://presensidonattour.vercel.app';
@@ -69,8 +69,8 @@ function getSelectedMonthIdx(ss, overrideIdx) {
 }
 
 function getPeriodDates(year, monthIdx) {
-  const start = new Date(year, monthIdx, 10);
-  const end = new Date(year, monthIdx + 1, 9);
+  const start = new Date(year, monthIdx, 1);
+  const end = new Date(year, monthIdx + 1, 0);
   const dates = [];
   const cur = new Date(start);
   while (cur <= end) {

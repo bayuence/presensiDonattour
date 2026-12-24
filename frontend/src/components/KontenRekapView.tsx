@@ -58,12 +58,7 @@ const parseTitik = (val: string) => Number(val.replace(/\D/g, '')) || 0;
 export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean }) {
   const { user } = useAuth();
   const nowDate = new Date();
-  // Periode gajian: tgl 10 bulan terpilih s/d tgl 9 bulan berikutnya.
-  // Jika hari ini tgl 1-9, periode yang sedang berjalan adalah bulan lalu.
-  const activePeriodDate = nowDate.getDate() < 10
-    ? new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1)
-    : new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
-  const [bulan, setBulan] = useState(`${activePeriodDate.getFullYear()}-${String(activePeriodDate.getMonth() + 1).padStart(2, '0')}`);
+  const [bulan, setBulan] = useState(`${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`);
   const [data, setData] = useState<UserRekap[]>([]);
   const [days, setDays] = useState<DayColumn[]>([]);
   const [periodInfo, setPeriodInfo] = useState<{ startDate: string; endDate: string } | null>(null);
@@ -208,7 +203,7 @@ export default function KontenRekapView({ isAdmin = false }: { isAdmin?: boolean
           </div>
           {periodInfo && (
             <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/70 rounded-lg px-2.5 py-1 inline-block">
-              Periode Cut-off: {days[0]?.day} {days[0]?.monthShort} – {days[days.length - 1]?.day} {days[days.length - 1]?.monthShort} ({periodInfo.startDate} s/d {periodInfo.endDate})
+              Periode: {days[0]?.day} – {days[days.length - 1]?.day} {days[0]?.monthShort} ({periodInfo.startDate} s/d {periodInfo.endDate})
             </p>
           )}
         </div>

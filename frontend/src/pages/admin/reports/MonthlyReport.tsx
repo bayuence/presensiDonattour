@@ -121,10 +121,10 @@ const MonthlyReport = () => {
     return <Navigate to="/dashboard" replace />;
   }
 
-  // Label periode tanggal cutoff: 11 [Bulan] s/d 10 [Bulan Berikutnya]
+  // Label periode: 1 [Bulan] s/d [Akhir Bulan] [Tahun]
   const [selYear, selMonth] = selectedMonth.split('-').map(Number);
-  const nextMonthDate = new Date(selYear, selMonth, 1);
-  const periodLabel = `11 ${MONTH_NAMES[selMonth - 1]} ${selYear} – 10 ${MONTH_NAMES[nextMonthDate.getMonth()]} ${nextMonthDate.getFullYear()}`;
+  const lastDayOfMonth = new Date(selYear, selMonth, 0).getDate();
+  const periodLabel = `1 – ${lastDayOfMonth} ${MONTH_NAMES[selMonth - 1]} ${selYear}`;
 
   const [showExportModal, setShowExportModal] = useState(false);
 
@@ -154,7 +154,7 @@ const MonthlyReport = () => {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Periode Cutoff: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 4, 10);
+    doc.text(`Periode: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 4, 10);
 
     // Header tabel dengan teks 2 kata dibuat atas-bawah
     const head: any[] = [
@@ -309,18 +309,18 @@ const MonthlyReport = () => {
     const divName = selectedDivision ? (divisions.find(d => d.id === selectedDivision)?.name || 'Semua Divisi') : 'Semua Divisi';
     const printDate = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 
-    // ── HALAMAN 1: PARUH PERTAMA (Tgl 11 s/d 25) ──────────────────────────
+    // ── HALAMAN 1: PARUH PERTAMA (Tgl 1 s/d 15) ──────────────────────────
     const daysPart1 = days.slice(0, 15);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(30, 41, 59);
-    doc.text('REKAP PRESENSI BULANAN (PARUH 1: TGL 11 – 25) - DONATTOUR', 10, 12);
+    doc.text('REKAP PRESENSI BULANAN (PARUH 1: TGL 1 – 15) - DONATTOUR', 10, 12);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Periode Cutoff: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 10, 17);
+    doc.text(`Periode: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 10, 17);
 
     const head1Part1: any[] = [
       { content: 'No', rowSpan: 2 },
@@ -411,11 +411,11 @@ const MonthlyReport = () => {
       didDrawPage: (_data) => {
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text('Halaman 1: Paruh Pertama (Tgl 11 – 25)', doc.internal.pageSize.width - 56, doc.internal.pageSize.height - 4);
+        doc.text('Halaman 1: Paruh Pertama (Tgl 1 – 15)', doc.internal.pageSize.width - 56, doc.internal.pageSize.height - 4);
       }
     });
 
-    // ── HALAMAN 2: PARUH KEDUA (Tgl 26 s/d 10) + TOTAL RINGKASAN ─────────
+    // ── HALAMAN 2: PARUH KEDUA (Tgl 16 s/d Akhir Bulan) + TOTAL RINGKASAN ──
     doc.addPage('a4', 'landscape');
     const daysPart2 = days.slice(15);
     const daysPart2Count = daysPart2.length;
@@ -423,12 +423,12 @@ const MonthlyReport = () => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(30, 41, 59);
-    doc.text('REKAP PRESENSI BULANAN (PARUH 2 & RINGKASAN: TGL 26 – 10) - DONATTOUR', 10, 12);
+    doc.text(`REKAP PRESENSI BULANAN (PARUH 2 & RINGKASAN: TGL 16 – ${lastDayOfMonth}) - DONATTOUR`, 10, 12);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Periode Cutoff: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 10, 17);
+    doc.text(`Periode: ${periodLabel}   |   Divisi: ${divName}   |   Total: ${sortedUsers.length} Karyawan   |   Dicetak: ${printDate}`, 10, 17);
 
     const head1Part2: any[] = [
       { content: 'No', rowSpan: 2 },
@@ -581,7 +581,7 @@ const MonthlyReport = () => {
     doc.setTextColor(71, 85, 105);
     const divName = selectedDivision ? (divisions.find(d => d.id === selectedDivision)?.name || 'Semua Divisi') : 'Semua Divisi';
     const printDate = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-    doc.text(`Periode Cutoff: ${periodLabel}   |   Divisi: ${divName}   |   Total Karyawan: ${sortedUsers.length} Orang   |   Dicetak: ${printDate}`, marginX, 24);
+    doc.text(`Periode: ${periodLabel}   |   Divisi: ${divName}   |   Total Karyawan: ${sortedUsers.length} Orang   |   Dicetak: ${printDate}`, marginX, 24);
 
     const head1: any[] = [
       { content: 'No', rowSpan: 2 },
@@ -592,9 +592,7 @@ const MonthlyReport = () => {
 
     for (const dateStr of days) {
       const d = new Date(dateStr);
-      const isNextMonth = d.getDate() <= 10;
-      const monthTag = isNextMonth ? ` ${MONTH_NAMES[d.getMonth()]}` : '';
-      const label = `Tgl ${d.getDate()}${monthTag}\n${DAY_SHORT[d.getDay()]}`;
+      const label = `Tgl ${d.getDate()}\n${DAY_SHORT[d.getDay()]}`;
       head1.push({ content: label, colSpan: 2, styles: { halign: 'center' } });
     }
 
@@ -765,9 +763,7 @@ const MonthlyReport = () => {
 
     for (const dateStr of days) {
       const d = new Date(dateStr);
-      const isNextMonth = d.getDate() <= 10;
-      const monthTag = isNextMonth ? ` (${MONTH_NAMES[d.getMonth()]})` : '';
-      headerRow1.push(`Tgl ${d.getDate()}${monthTag} [${DAY_SHORT[d.getDay()]}]`, '');
+      headerRow1.push(`Tgl ${d.getDate()} [${DAY_SHORT[d.getDay()]}]`, '');
       headerRow2.push('In', 'Out');
     }
 
@@ -844,7 +840,7 @@ const MonthlyReport = () => {
                 Laporan Eksekutif
               </span>
               <span className="text-[9px] font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
-                Cutoff 11–10
+                Tgl 1–Akhir Bulan
               </span>
             </div>
             <h1 className="text-base sm:text-lg font-black text-gray-900 tracking-tight mt-1 truncate">
@@ -869,7 +865,7 @@ const MonthlyReport = () => {
         {/* Filter Input & Dropdown */}
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
           <div>
-            <label className="block text-[9px] font-bold uppercase text-gray-400 mb-0.5">Bulan Cutoff</label>
+            <label className="block text-[9px] font-bold uppercase text-gray-400 mb-0.5">Pilih Bulan</label>
             <input
               type="month"
               value={selectedMonth}
@@ -1022,7 +1018,6 @@ const MonthlyReport = () => {
                       const dow = d.getDay();
                       const isSun = dow === 0;
                       const isSat = dow === 6;
-                      const isNextMonth = d.getDate() <= 10;
                       const isToday = dateStr === `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
 
                       return (
@@ -1033,8 +1028,6 @@ const MonthlyReport = () => {
                             ...thTop,
                             background: isToday
                               ? '#4f46e5'
-                              : isNextMonth
-                              ? '#eff6ff'
                               : isSun
                               ? '#fff1f2'
                               : isSat
@@ -1042,8 +1035,6 @@ const MonthlyReport = () => {
                               : '#f8fafc',
                             color: isToday
                               ? '#ffffff'
-                              : isNextMonth
-                              ? '#1d4ed8'
                               : isSun
                               ? '#e11d48'
                               : isSat
@@ -1057,11 +1048,6 @@ const MonthlyReport = () => {
                         >
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
                             <span>{d.getDate()}</span>
-                            {isNextMonth && (
-                              <span style={{ fontSize: 7, padding: '0 2px', borderRadius: 2, background: '#dbeafe', color: '#1e40af', fontWeight: 800 }}>
-                                {MONTH_NAMES[d.getMonth()]}
-                              </span>
-                            )}
                           </div>
                           <div style={{ fontSize: 8, opacity: 0.85, fontWeight: 700 }}>{DAY_SHORT[dow]}</div>
                         </th>
