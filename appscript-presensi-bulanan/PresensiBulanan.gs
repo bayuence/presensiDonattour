@@ -2,13 +2,13 @@
  * Google Apps Script — Sinkronisasi Rekap Bulanan Presensi Donattour (3 Sheet Tetap)
  * -----------------------------------------------------------------------------------
  * Layout Rekap Presensi:
- *   Baris 3 : No | Nama | Divisi | [←── 1 Nov ──→] | [←── 2 Nov ──→] | ...
- *   Baris 4 :              IN  | OUT | Lembur   | IN  | OUT | Lembur  | ...
+ *   Baris 3 : No | Nama | Divisi | [←─── 1 Nov ───→] | [←─── 2 Nov ───→] | ...
+ *   Baris 4 :              IN | OUT | Lembur | Waktu | IN | OUT | Lembur | Waktu | ...
  *   Baris 5+ : data per karyawan
  *
- * Setiap tanggal = 3 kolom (IN / OUT / Lembur), persis tampilan aplikasi.
+ * Setiap tanggal = 4 kolom (IN / OUT / Lembur / Waktu).
  * - "Riwayat Presensi"     = Master Data harian dari API (auto-sync via webhook)
- * - "Rekap Presensi"       = Kalender per tanggal, 3 kol/hari (tgl 1 s/d akhir bulan)
+ * - "Rekap Presensi"       = Kalender per tanggal, 4 kol/hari (tgl 1 s/d akhir bulan)
  * - "Rekap Telat & Lembur" = Ringkasan per karyawan
  * - Tahun otomatis mengikuti tahun berjalan
  */
@@ -410,7 +410,7 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   // Summary 9 kolom: Hadir(2) | Telat(2) | Lembur(2) | Alpha(1) | Izin(1) | Sakit(1)
   const SUMMARY_COL_COUNT = 9;
   const COL_FIXED = 3;         // No, Nama, Divisi
-  const COLS_PER_DATE = 3;     // IN, OUT, Lembur
+  const COLS_PER_DATE = 4;     // IN, OUT, Lembur, Waktu
   const COL_DATE_START = COL_FIXED + 1;
   const NUM_DATES = period.dates.length;
   const COL_SUMMARY_START = COL_DATE_START + NUM_DATES * COLS_PER_DATE;
@@ -469,12 +469,13 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.getRange(3, COL_SUMMARY_START + 7).setValue('Izin\n(Potong Gaji)');
   sheet.getRange(3, COL_SUMMARY_START + 8).setValue('Sakit\n(Tdk Potong)');
 
-  // ── Baris 4: sub-header IN / OUT / Lembur & sub-header Summary ──
+  // ── Baris 4: sub-header IN / OUT / Lembur / Waktu & sub-header Summary ──
   period.dates.forEach((d, i) => {
     const c = COL_DATE_START + i * COLS_PER_DATE;
     sheet.getRange(4, c).setValue('IN');
     sheet.getRange(4, c + 1).setValue('OUT');
     sheet.getRange(4, c + 2).setValue('Lembur');
+    sheet.getRange(4, c + 3).setValue('Waktu');
   });
   sheet.getRange(4, COL_SUMMARY_START, 1, SUMMARY_COL_COUNT).setValues([[
     'JUMLAH', 'TOTAL JAM,\nMENIT, DETIK',
@@ -527,10 +528,10 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       const colStart = COL_DATE_START + di * COLS_PER_DATE;
       const rec = u.byDate[d.iso];
       if (!rec) {
-        row.push('', '', '');
-        bgs.push(zebraBg, zebraBg, zebraBg);
-        fgs.push('#0f172a', '#0f172a', '#0f172a');
-        fws.push('normal', 'normal', 'normal');
+        row.push('', '', '', '');
+        bgs.push(zebraBg, zebraBg, zebraBg, zebraBg);
+        fgs.push('#0f172a', '#0f172a', '#0f172a', '#0f172a');
+        fws.push('normal', 'normal', 'normal', 'normal');
         return;
       }
 
@@ -538,7 +539,7 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
       const outTime = cleanTime(rec.checkOut);
 
       if (!inTime) {
-        // Tidak ada jam masuk (Tidak Hadir / OFF / IZIN / Cuti / Sakit) → merge IN, OUT, Lembur!
+        // Tidak ada jam masuk (Tidak Hadir / OFF / IZIN / Cuti / Sakit) → merge IN, OUT, Lembur, Waktu!
         const stText = rec.status || '';
         const stLow  = stText.toLowerCase();
         let stBg = zebraBg, stFg = '#334155';
@@ -551,10 +552,10 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
         } else if (stLow.includes('izin') || stLow.includes('cuti')) {
           stBg = '#fef3c7'; stFg = '#b45309';
         }
-        row.push(stText, '', '');
-        bgs.push(stBg, stBg, stBg);
-        fgs.push(stFg, stFg, stFg);
-        fws.push('bold', 'bold', 'bold');
+        row.push(stText, '', '', '');
+        bgs.push(stBg, stBg, stBg, stBg);
+        fgs.push(stFg, stFg, stFg, stFg);
+        fws.push('bold', 'bold', 'bold', 'bold');
         statusMerges.push({ row: rowNum, col: colStart });
         return;
       }
@@ -572,10 +573,19 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
         ? (outTime ? outTime + '\n' : '') + '🔥 +' + fmtDetik(rec.overtimeSeconds)
         : '';
 
-      row.push(inTxt, outTxt, lemTxt);
-      bgs.push(zebraBg, zebraBg, zebraBg);
-      fgs.push('#0f172a', '#0f172a', '#0f172a');
-      fws.push('normal', 'normal', lemTxt ? 'bold' : 'normal');
+      // Kolom Waktu: total durasi kerja (jam, menit, detik) dari IN hingga OUT di hari itu
+      const inSec  = parseTimeSeconds(inTime);
+      const outSec = parseTimeSeconds(outTime);
+      let waktuTxt = '-';
+      if (inSec !== null && outSec !== null) {
+        const durSec = outSec >= inSec ? (outSec - inSec) : (86400 - inSec + outSec);
+        waktuTxt = fmtDetik(durSec);
+      }
+
+      row.push(inTxt, outTxt, lemTxt, waktuTxt);
+      bgs.push(zebraBg, zebraBg, zebraBg, zebraBg);
+      fgs.push('#0f172a', '#0f172a', '#0f172a', '#0369a1');
+      fws.push('normal', 'normal', lemTxt ? 'bold' : 'normal', waktuTxt !== '-' ? 'bold' : 'normal');
     });
 
     // Kolom ringkasan: Hadir(jumlah, total) | Telat(jumlah, total) | Lembur(jumlah, total) | Alpha(jumlah) | Izin(jumlah) | Sakit(jumlah)
@@ -622,10 +632,11 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
     const c = COL_DATE_START + i * COLS_PER_DATE;
     sheet.setColumnWidth(c,     95);  // IN (HH:MM:SS + ket)
     sheet.setColumnWidth(c + 1, 95);  // OUT (HH:MM:SS + ket)
-    sheet.setColumnWidth(c + 2, 80);  // Lembur
+    sheet.setColumnWidth(c + 2, 85);  // Lembur
+    sheet.setColumnWidth(c + 3, 90);  // Waktu (durasi kerja)
   });
   // Ringkasan: JUMLAH (75px) & TOTAL JAM, MENIT, DETIK (125px)
-  [75, 125, 75, 125, 75, 125, 75, 75].forEach((w, i) => {
+  [75, 125, 75, 125, 75, 125, 75, 95, 95].forEach((w, i) => {
     sheet.setColumnWidth(COL_SUMMARY_START + i, w);
   });
 
