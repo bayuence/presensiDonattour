@@ -159,27 +159,40 @@ function getOrCreateSheet(ss, name) {
 // ═══════════════════════════════════════════════════════════════
 
 function syncPresensi() {
-  const ss       = SpreadsheetApp.getActiveSpreadsheet();
-  const year     = new Date().getFullYear();
-  const monthIdx = getSelectedMonthIdx(ss);
-  const curYm    = year + '-' + pad(monthIdx + 1);
+  const ss        = SpreadsheetApp.getActiveSpreadsheet();
+  const now       = new Date();
+  const year      = now.getFullYear();
+  const monthIdx  = getSelectedMonthIdx(ss);
+  const selectedYm = year + '-' + pad(monthIdx + 1);
 
-  Logger.log('syncPresensi: ' + curYm);
+  // Ambil 4 bulan terakhir (bulan ini & 3 bulan sebelumnya) + bulan yang sedang dipilih
+  // agar saat ganti bulan di dropdown (mis. November, Oktober, Desember), datanya sudah tersedia di Riwayat Presensi
+  const ymSet = {};
+  ymSet[selectedYm] = true;
+  for (let offset = 0; offset < 4; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    ymSet[d.getFullYear() + '-' + pad(d.getMonth() + 1)] = true;
+  }
+  const monthsToFetch = Object.keys(ymSet).sort();
 
-  const resCur = UrlFetchApp.fetch(
-    API_BASE_URL + '/api/reports/monthly-detail?month=' + curYm,
-    { muteHttpExceptions: true }
+  Logger.log('syncPresensi: ' + monthsToFetch.join(', '));
+
+  const responses = UrlFetchApp.fetchAll(
+    monthsToFetch.map(ym => ({
+      url: API_BASE_URL + '/api/reports/monthly-detail?month=' + ym,
+      muteHttpExceptions: true
+    }))
   );
 
-  let jCur = {};
-  try { jCur = JSON.parse(resCur.getContentText()); } catch(e) {}
-
-  Logger.log('API users: ' + ((jCur.users || []).length));
+  const jsonList = responses.map(res => {
+    try { return JSON.parse(res.getContentText()); } catch(e) { return {}; }
+  });
 
   const userMap = {};
   const records = [];
+  const seenKeys = {};
 
-  [jCur].forEach(json => {
+  jsonList.forEach(json => {
     (json.users || []).forEach(item => {
       const u   = item.user || {};
       const uid = u.id || u.userId || u.name;
@@ -189,6 +202,10 @@ function syncPresensi() {
       Object.keys(item.dailyData || {}).forEach(dateKey => {
         const d = item.dailyData[dateKey];
         if (!d || d.status === 'upcoming' || d.status === 'unscheduled') return;
+        const dedupKey = dateKey + '|' + uid;
+        if (seenKeys[dedupKey]) return;
+        seenKeys[dedupKey] = true;
+
         const lateSec = d.isLate && d.diffSeconds
           ? Math.round(Math.abs(d.diffSeconds)) : 0;
         const lateMin = lateSec > 0 ? Math.max(1, Math.round(lateSec / 60)) : 0;
@@ -216,7 +233,7 @@ function syncPresensi() {
     });
   });
 
-  Logger.log('Total records: ' + records.length);
+  Logger.log('Total records (' + monthsToFetch.join(', ') + '): ' + records.length);
   PropertiesService.getScriptProperties().setProperty('PRESENSI_USERS', JSON.stringify(Object.values(userMap)));
 
   writeRiwayatSheet(ss, records);
@@ -410,6 +427,7 @@ function writeRekapSheet(ss, bulanNama, year, period, users) {
   sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#dbeafe');
   const b1 = sheet.getRange('B1');
   b1.clearDataValidations();
+  SpreadsheetApp.flush();
   b1.setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build()
   );
@@ -633,6 +651,7 @@ function writeRingkasanSheet(ss, bulanNama, year, period, users) {
   sheet.getRange('A1').setValue('Pilih Bulan:').setFontWeight('bold').setBackground('#fee2e2');
   const b1 = sheet.getRange('B1');
   b1.clearDataValidations();
+  SpreadsheetApp.flush();
   b1.setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(BULAN_INDO, true).setAllowInvalid(true).build()
   );
