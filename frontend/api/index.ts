@@ -1263,6 +1263,7 @@ app.get('/api/attendance/:id/photo', async (req, res) => {
     }
     const result = { success: true, photo: record.photo };
     setCache(cacheKey, result, 300_000); // cache foto 5 menit
+    res.setHeader('Cache-Control', 'public, max-age=86400');
     res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, error: 'Database error' });
@@ -2894,11 +2895,12 @@ app.get('/api/attendance/live', async (_req, res) => {
   }
 });
 
-// GET /api/attendance/:userId — ambil riwayat presensi user (mendukung filter ?month=YYYY-MM)
+// GET /api/attendance/:userId — ambil riwayat presensi user (mendukung filter ?month=YYYY-MM & ?includePhoto=false)
 app.get('/api/attendance/:userId', async (req, res) => {
   const { userId } = req.params;
-  const { month } = req.query;
-  const cacheKey = `attendance:${userId}:${month || 'recent'}`;
+  const { month, includePhoto } = req.query;
+  const withPhoto = includePhoto !== 'false';
+  const cacheKey = `attendance:${userId}:${month || 'recent'}:${withPhoto ? 'full' : 'lite'}`;
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
 
@@ -2914,6 +2916,18 @@ app.get('/api/attendance/:userId', async (req, res) => {
 
     const records = await prisma.attendance.findMany({
       where,
+      ...(withPhoto ? {} : {
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          timestamp: true,
+          location: true,
+          isLate: true,
+          lateMinutes: true,
+          createdAt: true,
+        },
+      }),
       orderBy: { timestamp: 'desc' },
       take: month ? 200 : 100,
     });

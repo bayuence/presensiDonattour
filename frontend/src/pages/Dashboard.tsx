@@ -498,7 +498,7 @@ const Dashboard = () => {
     setLoadingShifts(true);
 
     Promise.all([
-      fetch(`/api/attendance/${user.id}`).then(r => r.json()).catch(() => null),
+      fetch(`/api/attendance/${user.id}?includePhoto=false`).then(r => r.json()).catch(() => null),
       fetch(`/api/shifts?divisionId=${user.divisionId}`).then(r => r.json()).catch(() => null),
     ]).then(([attData, shiftsData]) => {
       if (attData?.success) setLogs(attData.records);
@@ -512,8 +512,8 @@ const Dashboard = () => {
   const fetchMonthLogs = (year: number, month: number) => {
     if (!user?.id) return;
     const mStr = `${year}-${String(month).padStart(2, '0')}`;
-    // Ambil riwayat presensi bulan terkait untuk mewarnai tanggal
-    fetch(`/api/attendance/${user.id}?month=${mStr}&_=${Date.now()}`)
+    // Ambil riwayat presensi bulan terkait untuk mewarnai tanggal (tanpa foto base64)
+    fetch(`/api/attendance/${user.id}?month=${mStr}&includePhoto=false`)
       .then(r => r.json())
       .then(data => {
         if (data?.success && Array.isArray(data.records)) {
@@ -574,7 +574,7 @@ const Dashboard = () => {
     const refresh = () => {
       if (document.visibilityState === 'visible') fetchMonthLogs(viewYear, viewMonth);
     };
-    const timer = setInterval(refresh, 20000);
+    const timer = setInterval(refresh, 120000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
     return () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Clock, MapPin, Loader2, X, Calendar, Timer, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Clock, MapPin, Loader2, X, Calendar, Timer, AlertCircle, ChevronLeft, ChevronRight, Camera } from 'lucide-react';
 
 const isOffShift = (s: { checkInTime: string; checkOutTime: string }) =>
   s.checkInTime === '00:00' && s.checkOutTime === '00:00';
@@ -42,6 +42,24 @@ const History = () => {
   const [scheduleMap, setScheduleMap] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+
+  const handleViewPhoto = async (attendanceId: string) => {
+    setLoadingPhotoId(attendanceId);
+    try {
+      const res = await fetch(`/api/attendance/${attendanceId}/photo`);
+      const data = await res.json();
+      if (data?.success && data.photo) {
+        setSelectedPhoto(data.photo);
+      } else {
+        alert('Foto bukti tidak tersedia atau sudah dibersihkan.');
+      }
+    } catch {
+      alert('Gagal memuat foto bukti.');
+    } finally {
+      setLoadingPhotoId(null);
+    }
+  };
   const [periodOffset, setPeriodOffset] = useState<number>(0);
   const checkedDatesRef = useRef<Set<string>>(new Set());
   const todayStr = getWibDateKey(new Date());
@@ -71,7 +89,7 @@ const History = () => {
     if (!user?.id) return;
     setLoading(true);
 
-    fetch(`/api/attendance/${user.id}`)
+    fetch(`/api/attendance/${user.id}?includePhoto=false`)
       .then((r) => r.json())
       .then((attData) => {
         if (attData?.success && Array.isArray(attData.records)) {
@@ -561,23 +579,15 @@ const History = () => {
                             )}
                           </div>
                         </div>
-                        {inRecord.photo && (
-                          <button
-                            onClick={() => setSelectedPhoto(inRecord.photo)}
-                            className="shrink-0 rounded-xl overflow-hidden border border-gray-200 hover:opacity-90 transition active:scale-95 shadow-sm"
-                            title="Lihat Foto Bukti"
-                          >
-                            <img
-                              src={
-                                inRecord.photo.startsWith('data:')
-                                  ? inRecord.photo
-                                  : `data:image/jpeg;base64,${inRecord.photo}`
-                              }
-                              alt="Bukti IN"
-                              className="w-11 h-11 object-cover"
-                            />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => handleViewPhoto(inRecord.id)}
+                          disabled={loadingPhotoId === inRecord.id}
+                          className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-indigo-50 text-gray-600 hover:text-indigo-600 border border-gray-200 text-[11px] font-bold transition active:scale-95 disabled:opacity-50"
+                          title="Lihat Foto Bukti"
+                        >
+                          {loadingPhotoId === inRecord.id ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
+                          <span>Foto</span>
+                        </button>
                       </div>
                     ) : (
                       <span className="text-xs text-gray-400 italic">Tidak ada catatan</span>
@@ -653,23 +663,15 @@ const History = () => {
                             )}
                           </div>
                         </div>
-                        {outRecord.photo && (
-                          <button
-                            onClick={() => setSelectedPhoto(outRecord.photo)}
-                            className="shrink-0 rounded-xl overflow-hidden border border-gray-200 hover:opacity-90 transition active:scale-95 shadow-sm"
-                            title="Lihat Foto Bukti"
-                          >
-                            <img
-                              src={
-                                outRecord.photo.startsWith('data:')
-                                  ? outRecord.photo
-                                  : `data:image/jpeg;base64,${outRecord.photo}`
-                              }
-                              alt="Bukti OUT"
-                              className="w-11 h-11 object-cover"
-                            />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => handleViewPhoto(outRecord.id)}
+                          disabled={loadingPhotoId === outRecord.id}
+                          className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-orange-50 text-gray-600 hover:text-orange-600 border border-gray-200 text-[11px] font-bold transition active:scale-95 disabled:opacity-50"
+                          title="Lihat Foto Bukti"
+                        >
+                          {loadingPhotoId === outRecord.id ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
+                          <span>Foto</span>
+                        </button>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">

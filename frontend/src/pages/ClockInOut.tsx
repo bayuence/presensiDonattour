@@ -222,7 +222,7 @@ const ClockInOut = () => {
     Promise.all([
       fetch(`/api/users/${user.id}`).catch(() => null),
       fetch(`/api/schedules?date=${todayDateStr}&userId=${user.id}`).catch(() => null),
-      fetch(`/api/attendance/${user.id}`).catch(() => null),
+      fetch(`/api/attendance/${user.id}?includePhoto=false`).catch(() => null),
     ]).then(async ([userRes, schedRes, attRes]) => {
       let activeUser = currentUser || user;
 

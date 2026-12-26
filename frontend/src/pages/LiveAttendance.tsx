@@ -53,7 +53,7 @@ export default function LiveAttendance() {
 
   useEffect(() => {
     fetchLive();
-    const interval = setInterval(fetchLive, 30000);
+    const interval = setInterval(fetchLive, 60000);
     return () => clearInterval(interval);
   }, [fetchLive]);
 
