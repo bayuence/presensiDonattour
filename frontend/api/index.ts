@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import dns from 'dns';
 dns.setDefaultResultOrder('ipv4first');
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
@@ -4072,9 +4075,34 @@ app.get('/api/konten', async (req, res) => {
   }
 });
 
-// Jalankan server lokal jika bukan di Vercel
+// Health check ringan untuk UptimeRobot / monitoring
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+// Jalankan server lokal / Render jika bukan di Vercel
 if (!process.env.VERCEL) {
-  const port = process.env.PORT || 5000;
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const distDir = path.resolve(__dirname, '..', 'dist');
+
+  if ((process.env.NODE_ENV === 'production' || process.env.RENDER) && fs.existsSync(distDir)) {
+    app.use(express.static(distDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next();
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 5000;
   app.listen(port, () => {
     console.log(`✅ Server berjalan di http://localhost:${port}`);
   });
