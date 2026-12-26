@@ -54,6 +54,7 @@ export default function ManualAttendanceInject() {
 
   const [users, setUsers] = useState<UserOption[]>([]);
   const [allShifts, setAllShifts] = useState<ShiftOption[]>([]);
+  const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
   const [date, setDate] = useState(getTodayWib());
@@ -62,29 +63,54 @@ export default function ManualAttendanceInject() {
   const [outTime, setOutTime] = useState('');
   const [locationName, setLocationName] = useState('Suntik Manual Admin');
 
-  const [existingDay, setExistingDay] = useState<{ in?: string; out?: string; shiftName?: string }>({});
+  const [existingDay, setExistingDay] = useState<{ in?: string; inTimestamp?: string; out?: string; shiftName?: string }>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loadingDay, setLoadingDay] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!unlocked) return;
     Promise.all([
       fetch('/api/users').then((r) => r.json()).catch(() => null),
       fetch('/api/shifts').then((r) => r.json()).catch(() => null),
-    ]).then(([uData, sData]) => {
+      fetch('/api/locations').then((r) => r.json()).catch(() => null),
+    ]).then(([uData, sData, lData]) => {
       if (uData?.success && Array.isArray(uData.users)) setUsers(uData.users);
       if (sData?.success && Array.isArray(sData.shifts)) setAllShifts(sData.shifts);
+      if (lData?.success && Array.isArray(lData.locations)) setLocations(lData.locations);
     });
   }, [unlocked]);
 
-  const applyShiftDefaults = (shift: ShiftOption | undefined) => {
+  const applyShiftDefaults = (
+    shift: ShiftOption | undefined,
+    targetDate = date,
+    existingIn?: string,
+    existingOut?: string
+  ) => {
     if (!shift) return;
-    if (shift.checkInTime && shift.checkInTime !== '00:00') {
+    // Jangan timpa jam IN yang sudah ada — hanya isi otomatis jika belum ada IN
+    if (!existingIn && shift.checkInTime && shift.checkInTime !== '00:00') {
       setInTime(toHms(shift.checkInTime));
+    } else if (existingIn) {
+      setInTime('');
     }
-    if (shift.checkOutTime && shift.checkOutTime !== '00:00') {
+
+    const todayWib = getTodayWib();
+    const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+    const nowHm = `${pad(nowWib.getUTCHours())}:${pad(nowWib.getUTCMinutes())}`;
+    const isBeforeShiftOut = targetDate === todayWib && shift.checkOutTime && nowHm < shift.checkOutTime;
+
+    // Jangan timpa jam OUT yang sudah ada — hanya isi otomatis jika belum ada OUT dan sudah lewat jam pulang
+    if (!existingOut && shift.checkOutTime && shift.checkOutTime !== '00:00' && !isBeforeShiftOut) {
       setOutTime(toHms(shift.checkOutTime));
+    } else {
+      setOutTime('');
     }
     setLocationName(shift.location?.name || 'Suntik Manual Admin');
   };
@@ -100,6 +126,7 @@ export default function ManualAttendanceInject() {
       ]);
 
       let inVal: string | undefined;
+      let inTs: string | undefined;
       let outVal: string | undefined;
       if (attRes?.success && Array.isArray(attRes.records)) {
         const dayRecords = (attRes.records as DayLog[]).filter((rec) => {
@@ -110,6 +137,7 @@ export default function ManualAttendanceInject() {
         const inRec = dayRecords.find((r) => r.type === 'in');
         const outRec = dayRecords.find((r) => r.type === 'out');
         inVal = inRec ? fmtWibTime(inRec.timestamp) : undefined;
+        inTs = inRec ? inRec.timestamp : undefined;
         outVal = outRec ? fmtWibTime(outRec.timestamp) : undefined;
       }
 
@@ -121,10 +149,10 @@ export default function ManualAttendanceInject() {
         }
       }
 
-      setExistingDay({ in: inVal, out: outVal, shiftName: schedShift?.name });
+      setExistingDay({ in: inVal, inTimestamp: inTs, out: outVal, shiftName: schedShift?.name });
       if (schedShift) {
         setSelectedShiftId(schedShift.id);
-        applyShiftDefaults(schedShift);
+        applyShiftDefaults(schedShift, targetDate, inVal, outVal);
       } else {
         setSelectedShiftId('');
       }
@@ -144,6 +172,24 @@ export default function ManualAttendanceInject() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlocked, selectedUserId, date]);
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.name.toLowerCase().includes(q) ||
+      (u.division?.name || '').toLowerCase().includes(q)
+    );
+  });
+
+  useEffect(() => {
+    if (unlocked && userSearch.trim() && filteredUsers.length === 1) {
+      if (selectedUserId !== filteredUsers[0].id) {
+        setSelectedUserId(filteredUsers[0].id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocked, userSearch, filteredUsers.length]);
 
   if (!isAdmin) {
     return <Navigate to="/dashboard" replace />;
@@ -182,7 +228,7 @@ export default function ManualAttendanceInject() {
     setSelectedShiftId(shiftId);
     const sh = allShifts.find((s) => s.id === shiftId);
     if (sh) {
-      applyShiftDefaults(sh);
+      applyShiftDefaults(sh, date, existingDay.in, existingDay.out);
     }
   };
 
@@ -279,15 +325,6 @@ export default function ManualAttendanceInject() {
     );
   }
 
-  const filteredUsers = users.filter((u) => {
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      u.name.toLowerCase().includes(q) ||
-      (u.division?.name || '').toLowerCase().includes(q)
-    );
-  });
-
   return (
     <div className="max-w-lg mx-auto px-4 pt-5 pb-28 space-y-4">
       {/* Header */}
@@ -344,6 +381,14 @@ export default function ManualAttendanceInject() {
               type="text"
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (filteredUsers.length > 0) {
+                    setSelectedUserId(filteredUsers[0].id);
+                  }
+                }
+              }}
               placeholder="Cari nama atau divisi..."
               className="w-full pl-8 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
             />
@@ -422,7 +467,32 @@ export default function ManualAttendanceInject() {
               </div>
               <div className="bg-white rounded-lg p-2 border border-slate-100">
                 <span className="text-[10px] text-gray-400 block">Jam OUT Tersimpan</span>
-                <span className="font-black text-orange-600">{existingDay.out || 'Belum ada'}</span>
+                {existingDay.out ? (
+                  <span className="font-black text-orange-600">{existingDay.out}</span>
+                ) : (() => {
+                  const selShift = allShifts.find((s) => s.id === selectedShiftId);
+                  const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+                  const nowHm = `${pad(nowWib.getUTCHours())}:${pad(nowWib.getUTCMinutes())}`;
+                  const isWorkingRuntime = Boolean(
+                    existingDay.in &&
+                    existingDay.inTimestamp &&
+                    date === getTodayWib() &&
+                    (!selShift?.checkOutTime || selShift.checkOutTime === '00:00' || nowHm < selShift.checkOutTime)
+                  );
+                  if (isWorkingRuntime && existingDay.inTimestamp) {
+                    const diffSec = Math.max(0, Math.floor((nowMs - new Date(existingDay.inTimestamp).getTime()) / 1000));
+                    const hh = pad(Math.floor(diffSec / 3600));
+                    const mm = pad(Math.floor((diffSec % 3600) / 60));
+                    const ss = pad(diffSec % 60);
+                    return (
+                      <div>
+                        <span className="font-black text-indigo-600 tabular-nums">{hh}:{mm}:{ss}</span>
+                        <span className="block text-[9px] font-bold text-emerald-600">(Sedang Bekerja)</span>
+                      </div>
+                    );
+                  }
+                  return <span className="font-black text-orange-600">Belum ada</span>;
+                })()}
               </div>
             </div>
           </div>
@@ -459,15 +529,27 @@ export default function ManualAttendanceInject() {
           </div>
         </div>
         <p className="text-[11px] text-gray-400 -mt-2">
-          Jam IN/OUT otomatis terisi sesuai shift dan bisa diedit manual jika perlu.
+          Hanya jam yang <strong>belum ada</strong> yang terisi otomatis (jam yang sudah tersimpan tidak ditimpa kecuali Anda isi manual).
         </p>
 
-        {/* Keterangan Lokasi (auto dari shift, bisa diedit) */}
+        {/* Keterangan Lokasi (auto dari shift, bisa pilih outlet atau ketik manual) */}
         <div className="space-y-1.5">
           <label className="block text-xs font-bold text-gray-700 flex items-center gap-1.5">
             <MapPin size={13} className="text-rose-500" />
             Lokasi / Outlet
           </label>
+          {locations.length > 0 && (
+            <select
+              value={locations.some((l) => l.name === locationName) ? locationName : ''}
+              onChange={(e) => { if (e.target.value) setLocationName(e.target.value); }}
+              className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+            >
+              <option value="">-- Pilih Outlet Terdaftar (opsional) --</option>
+              {locations.map((loc) => (
+                <option key={loc.id} value={loc.name}>{loc.name}</option>
+              ))}
+            </select>
+          )}
           <input
             type="text"
             value={locationName}
