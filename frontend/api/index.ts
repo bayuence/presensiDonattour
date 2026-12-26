@@ -4075,6 +4075,104 @@ app.get('/api/konten', async (req, res) => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// SUNTIK PRESENSI MANUAL ADMIN (TERKUNCI PIN, TANPA FOTO)
+// ═══════════════════════════════════════════════════════════════════════════════
+const getInjectPin = () => process.env.INJECT_ATTENDANCE_PIN || '354354';
+
+const parseWibDateTime = (dateStr: string, timeStr: string): Date | null => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const parts = timeStr.trim().split(':').map(Number);
+  if (!y || !m || !d || parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return null;
+  const hh = parts[0];
+  const mm = parts[1];
+  const ss = parts[2] || 0;
+  return new Date(Date.UTC(y, m - 1, d, hh, mm, ss) - 7 * 3600 * 1000);
+};
+
+app.post('/api/admin/inject-attendance/unlock', (req, res) => {
+  const { pin } = req.body;
+  if (!pin || String(pin) !== getInjectPin()) {
+    res.status(401).json({ success: false, error: 'PIN salah! Akses ditolak.' });
+    return;
+  }
+  res.json({ success: true });
+});
+
+app.post('/api/admin/inject-attendance', async (req, res) => {
+  const { pin, userId, date, inTime, outTime, locationName, adminName } = req.body;
+  if (!pin || String(pin) !== getInjectPin()) {
+    res.status(401).json({ success: false, error: 'PIN salah atau sesi terkunci.' });
+    return;
+  }
+  if (!userId || !date || (!inTime && !outTime)) {
+    res.status(400).json({ success: false, error: 'Karyawan, tanggal, dan minimal satu jam (IN atau OUT) wajib diisi.' });
+    return;
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id: String(userId) }, select: { id: true, name: true } });
+    if (!user) {
+      res.status(404).json({ success: false, error: 'Karyawan tidak ditemukan.' });
+      return;
+    }
+
+    const { startUtc, endUtc } = getWibDayRange(String(date));
+    const existingList = await prisma.attendance.findMany({
+      where: { userId: String(userId), timestamp: { gte: startUtc, lte: endUtc } },
+      select: { id: true, type: true },
+      orderBy: { timestamp: 'asc' },
+    });
+
+    const locJson = JSON.stringify({
+      outlet: (locationName && String(locationName).trim()) || 'Suntik Manual Admin',
+      manual: true,
+      injectedBy: adminName || 'Admin',
+    });
+
+    const upsertType = async (type: 'in' | 'out', timeVal: string) => {
+      const ts = parseWibDateTime(String(date), String(timeVal));
+      if (!ts) throw new Error(`Format jam ${type.toUpperCase()} tidak valid`);
+      const existing = existingList.find((r) => r.type === type);
+      if (existing) {
+        await prisma.attendance.update({
+          where: { id: existing.id },
+          data: { timestamp: ts, location: locJson },
+        });
+        return 'updated';
+      } else {
+        await prisma.attendance.create({
+          data: {
+            userId: String(userId),
+            type,
+            location: locJson,
+            photo: null,
+            timestamp: ts,
+          },
+        });
+        return 'created';
+      }
+    };
+
+    const results: Record<string, string> = {};
+    if (inTime && String(inTime).trim()) {
+      results.in = await upsertType('in', String(inTime));
+    }
+    if (outTime && String(outTime).trim()) {
+      results.out = await upsertType('out', String(outTime));
+    }
+
+    invalidateCache('reports:');
+    invalidateCache(`attendance:${userId}`);
+    await notifyPresensiGoogleSheet();
+
+    res.json({ success: true, userName: user.name, results });
+  } catch (error: any) {
+    console.error('Inject attendance error:', error);
+    res.status(500).json({ success: false, error: error?.message || 'Gagal menyuntikkan presensi.' });
+  }
+});
+
 // Health check ringan untuk UptimeRobot / monitoring
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });

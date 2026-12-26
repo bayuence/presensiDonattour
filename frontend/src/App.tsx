@@ -20,6 +20,7 @@ const DailyAttendanceReport = lazy(() => import('./pages/admin/reports/DailyAtte
 const MonthlyReport = lazy(() => import('./pages/admin/reports/MonthlyReport'));
 const LeaveRequestPage = lazy(() => import('./pages/LeaveRequestPage'));
 const LeaveApprovalManagement = lazy(() => import('./pages/admin/LeaveApprovalManagement'));
+const ManualAttendanceInject = lazy(() => import('./pages/admin/ManualAttendanceInject'));
 const AttendancePhotos = lazy(() => import('./pages/admin/AttendancePhotos'));
 const AttendancePhotoCleanup = lazy(() => import('./pages/admin/AttendancePhotoCleanup'));
 const LiveAttendance = lazy(() => import('./pages/LiveAttendance'));
@@ -123,6 +124,11 @@ function App() {
             <Route path="admin/leave-requests" element={
               <Suspense fallback={<PageLoader />}>
                 <LeaveApprovalManagement />
+              </Suspense>
+            } />
+            <Route path="admin/inject-attendance" element={
+              <Suspense fallback={<PageLoader />}>
+                <ManualAttendanceInject />
               </Suspense>
             } />
             <Route path="admin/attendance-photos" element={

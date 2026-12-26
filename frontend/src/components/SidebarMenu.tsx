@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   User, X, Users, FileText, ChevronRight, LogOut,
   Briefcase, MapPin, CalendarDays, ChevronDown, AlertTriangle, CalendarCheck, BarChart3,
-  Download, Camera, Trash2, Clock, Radio, Video, Settings2, Trophy
+  Download, Camera, Trash2, Clock, Radio, Video, Settings2, Trophy, Lock
 } from 'lucide-react';import { usePwaInstall } from '../hooks/usePwaInstall';
 import { InstallPwaModal } from './InstallPwaModal';
 
@@ -344,6 +344,21 @@ const SidebarMenu = ({ isOpen, onClose }: SidebarMenuProps) => {
                       <FileText size={18} />
                     </div>
                     <span>Kelola Izin</span>
+                  </div>
+                  <ChevronRight size={16} className="text-gray-300" />
+                </Link>
+
+                {/* 6b. Suntik Presensi (Terkunci PIN) */}
+                <Link 
+                  to="/admin/inject-attendance" 
+                  onClick={onClose}
+                  className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-rose-50/70 transition-colors text-left group"
+                >
+                  <div className="flex items-center gap-3 text-gray-700 font-medium">
+                    <div className="p-1.5 rounded-lg bg-rose-50 text-rose-600 group-hover:bg-rose-100 transition-colors">
+                      <Lock size={18} />
+                    </div>
+                    <span>Suntik Presensi</span>
                   </div>
                   <ChevronRight size={16} className="text-gray-300" />
                 </Link>
