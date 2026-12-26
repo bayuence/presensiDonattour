@@ -1777,12 +1777,14 @@ const ensureOvertimeTable = async () => {
         CONSTRAINT "Overtime_userId_date_key" UNIQUE ("userId", "date")
       );
     `);
-    await prisma.$executeRawUnsafe(`
-      ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "status" TEXT NOT NULL DEFAULT 'approved';
-      ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "durationMinutes" INTEGER DEFAULT 0;
-      ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "checkOutTime" TEXT;
-      ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "shiftCheckOut" TEXT;
-    `);
+    for (const alterSql of [
+      `ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "status" TEXT NOT NULL DEFAULT 'approved'`,
+      `ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "durationMinutes" INTEGER DEFAULT 0`,
+      `ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "checkOutTime" TEXT`,
+      `ALTER TABLE "Overtime" ADD COLUMN IF NOT EXISTS "shiftCheckOut" TEXT`,
+    ]) {
+      await prisma.$executeRawUnsafe(alterSql).catch(() => {});
+    }
     await prisma.$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "Overtime_date_idx" ON "Overtime"("date");
     `);
