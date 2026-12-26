@@ -4100,7 +4100,7 @@ app.post('/api/admin/inject-attendance/unlock', (req, res) => {
 });
 
 app.post('/api/admin/inject-attendance', async (req, res) => {
-  const { pin, userId, date, inTime, outTime, locationName, adminName } = req.body;
+  const { pin, userId, date, shiftId, inTime, outTime, locationName, adminName } = req.body;
   if (!pin || String(pin) !== getInjectPin()) {
     res.status(401).json({ success: false, error: 'PIN salah atau sesi terkunci.' });
     return;
@@ -4160,6 +4160,24 @@ app.post('/api/admin/inject-attendance', async (req, res) => {
     }
     if (outTime && String(outTime).trim()) {
       results.out = await upsertType('out', String(outTime));
+    }
+
+    // Jika shiftId dipilih, pastikan jadwal karyawan di tanggal tsb tercatat pada shift tersebut
+    if (shiftId && String(shiftId).trim()) {
+      const existingSched = await prisma.schedule.findFirst({
+        where: { userId: String(userId), date: String(date) },
+      });
+      if (existingSched) {
+        await prisma.schedule.update({
+          where: { id: existingSched.id },
+          data: { shiftId: String(shiftId) },
+        });
+      } else {
+        await prisma.schedule.create({
+          data: { userId: String(userId), shiftId: String(shiftId), date: String(date) },
+        });
+      }
+      invalidateCache('schedules:');
     }
 
     invalidateCache('reports:');

@@ -3,14 +3,24 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
   Lock, Unlock, Syringe, Clock, Calendar, UserCheck,
-  Search, CheckCircle2, AlertCircle, Loader2, ShieldCheck
+  Search, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Briefcase, MapPin
 } from 'lucide-react';
 
 type UserOption = {
   id: string;
   name: string;
   role: string;
-  division?: { name: string } | null;
+  divisionId?: string | null;
+  division?: { id?: string; name: string } | null;
+};
+
+type ShiftOption = {
+  id: string;
+  name: string;
+  checkInTime: string;
+  checkOutTime: string;
+  divisionId?: string | null;
+  location?: { id: string; name: string } | null;
 };
 
 type DayLog = {
@@ -28,6 +38,10 @@ const fmtWibTime = (ts: string) => {
   const d = new Date(new Date(ts).getTime() + 7 * 3600 * 1000);
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 };
+const toHms = (hhmm: string) => {
+  const parts = hhmm.split(':');
+  return `${pad(Number(parts[0] || 0))}:${pad(Number(parts[1] || 0))}:${pad(Number(parts[2] || 0))}`;
+};
 
 export default function ManualAttendanceInject() {
   const { user } = useAuth();
@@ -39,49 +53,80 @@ export default function ManualAttendanceInject() {
   const [lockError, setLockError] = useState('');
 
   const [users, setUsers] = useState<UserOption[]>([]);
+  const [allShifts, setAllShifts] = useState<ShiftOption[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
   const [date, setDate] = useState(getTodayWib());
+  const [selectedShiftId, setSelectedShiftId] = useState('');
   const [inTime, setInTime] = useState('');
   const [outTime, setOutTime] = useState('');
   const [locationName, setLocationName] = useState('Suntik Manual Admin');
 
-  const [existingDay, setExistingDay] = useState<{ in?: string; out?: string }>({});
+  const [existingDay, setExistingDay] = useState<{ in?: string; out?: string; shiftName?: string }>({});
   const [loadingDay, setLoadingDay] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     if (!unlocked) return;
-    fetch('/api/users')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success && Array.isArray(d.users)) {
-          setUsers(d.users);
-        }
-      })
-      .catch(console.error);
+    Promise.all([
+      fetch('/api/users').then((r) => r.json()).catch(() => null),
+      fetch('/api/shifts').then((r) => r.json()).catch(() => null),
+    ]).then(([uData, sData]) => {
+      if (uData?.success && Array.isArray(uData.users)) setUsers(uData.users);
+      if (sData?.success && Array.isArray(sData.shifts)) setAllShifts(sData.shifts);
+    });
   }, [unlocked]);
+
+  const applyShiftDefaults = (shift: ShiftOption | undefined) => {
+    if (!shift) return;
+    if (shift.checkInTime && shift.checkInTime !== '00:00') {
+      setInTime(toHms(shift.checkInTime));
+    }
+    if (shift.checkOutTime && shift.checkOutTime !== '00:00') {
+      setOutTime(toHms(shift.checkOutTime));
+    }
+    setLocationName(shift.location?.name || 'Suntik Manual Admin');
+  };
 
   const fetchDayStatus = async (uid: string, targetDate: string) => {
     if (!uid || !targetDate) return;
     setLoadingDay(true);
     try {
       const month = targetDate.slice(0, 7);
-      const res = await fetch(`/api/attendance/${uid}?month=${month}&includePhoto=false`);
-      const data = await res.json();
-      if (data.success && Array.isArray(data.records)) {
-        const dayRecords = (data.records as DayLog[]).filter((rec) => {
+      const [attRes, schedRes] = await Promise.all([
+        fetch(`/api/attendance/${uid}?month=${month}&includePhoto=false`).then((r) => r.json()).catch(() => null),
+        fetch(`/api/schedules?month=${month}&userId=${uid}`).then((r) => r.json()).catch(() => null),
+      ]);
+
+      let inVal: string | undefined;
+      let outVal: string | undefined;
+      if (attRes?.success && Array.isArray(attRes.records)) {
+        const dayRecords = (attRes.records as DayLog[]).filter((rec) => {
           const wib = new Date(new Date(rec.timestamp).getTime() + 7 * 3600 * 1000);
           const dStr = `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())}`;
           return dStr === targetDate;
         });
         const inRec = dayRecords.find((r) => r.type === 'in');
         const outRec = dayRecords.find((r) => r.type === 'out');
-        setExistingDay({
-          in: inRec ? fmtWibTime(inRec.timestamp) : undefined,
-          out: outRec ? fmtWibTime(outRec.timestamp) : undefined,
-        });
+        inVal = inRec ? fmtWibTime(inRec.timestamp) : undefined;
+        outVal = outRec ? fmtWibTime(outRec.timestamp) : undefined;
+      }
+
+      let schedShift: ShiftOption | undefined;
+      if (schedRes?.success && Array.isArray(schedRes.schedules)) {
+        const found = schedRes.schedules.find((s: any) => s.date === targetDate);
+        if (found?.shift) {
+          schedShift = allShifts.find((sh) => sh.id === found.shift.id) || found.shift;
+        }
+      }
+
+      setExistingDay({ in: inVal, out: outVal, shiftName: schedShift?.name });
+      if (schedShift) {
+        setSelectedShiftId(schedShift.id);
+        applyShiftDefaults(schedShift);
+      } else {
+        setSelectedShiftId('');
       }
     } catch (e) {
       console.error(e);
@@ -95,7 +140,9 @@ export default function ManualAttendanceInject() {
       fetchDayStatus(selectedUserId, date);
     } else {
       setExistingDay({});
+      setSelectedShiftId('');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlocked, selectedUserId, date]);
 
   if (!isAdmin) {
@@ -125,6 +172,20 @@ export default function ManualAttendanceInject() {
     }
   };
 
+  const selectedUser = users.find((u) => u.id === selectedUserId);
+  const userDivId = selectedUser?.divisionId || selectedUser?.division?.id;
+  const divisionShifts = userDivId
+    ? allShifts.filter((s) => s.divisionId === userDivId)
+    : allShifts;
+
+  const handleShiftChange = (shiftId: string) => {
+    setSelectedShiftId(shiftId);
+    const sh = allShifts.find((s) => s.id === shiftId);
+    if (sh) {
+      applyShiftDefaults(sh);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
@@ -137,7 +198,7 @@ export default function ManualAttendanceInject() {
       return;
     }
     if (!inTime && !outTime) {
-      setMsg({ type: 'err', text: 'Isi minimal Jam Kedatangan (IN) atau Jam Kepulangan (OUT).' });
+      setMsg({ type: 'err', text: 'Pilih shift atau isi minimal Jam Kedatangan (IN) / Kepulangan (OUT).' });
       return;
     }
 
@@ -150,6 +211,7 @@ export default function ManualAttendanceInject() {
           pin,
           userId: selectedUserId,
           date,
+          shiftId: selectedShiftId || null,
           inTime: inTime || null,
           outTime: outTime || null,
           locationName,
@@ -162,8 +224,6 @@ export default function ManualAttendanceInject() {
           type: 'ok',
           text: `Berhasil menyuntik presensi ${data.userName} (${date}) dan disinkronkan ke Rekap & Sheet!`,
         });
-        setInTime('');
-        setOutTime('');
         fetchDayStatus(selectedUserId, date);
       } else {
         setMsg({ type: 'err', text: data.error || 'Gagal menyuntik presensi.' });
@@ -244,7 +304,7 @@ export default function ManualAttendanceInject() {
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
               </h1>
               <p className="text-[11px] text-gray-500">
-                Input jam datang & pulang manual tanpa foto.
+                Pilih karyawan & shift, jam & lokasi terisi otomatis.
               </p>
             </div>
           </div>
@@ -320,13 +380,40 @@ export default function ManualAttendanceInject() {
           </div>
         </div>
 
+        {/* Pilih Shift Kerja */}
+        {selectedUserId && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-700 flex items-center gap-1.5">
+              <Briefcase size={13} className="text-indigo-500" />
+              Shift Kerja {selectedUser?.division?.name ? `(${selectedUser.division.name})` : ''}
+            </label>
+            <select
+              value={selectedShiftId}
+              onChange={(e) => handleShiftChange(e.target.value)}
+              className="w-full px-3 py-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl text-sm font-bold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="">-- Pilih Shift (otomatis isi jam & lokasi) --</option>
+              {divisionShifts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.checkInTime} – {s.checkOutTime}){s.location?.name ? ` · ${s.location.name}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Info data existing */}
         {selectedUserId && date && (
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1">
             <div className="font-bold text-slate-600 flex items-center gap-1.5">
               <UserCheck size={14} className="text-indigo-500" />
-              Status di Tanggal {date}:
+              Status Tersimpan ({date}):
               {loadingDay && <Loader2 size={12} className="animate-spin text-indigo-500" />}
+              {existingDay.shiftName && (
+                <span className="ml-auto px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                  Shift: {existingDay.shiftName}
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <div className="bg-white rounded-lg p-2 border border-slate-100">
@@ -341,7 +428,7 @@ export default function ManualAttendanceInject() {
           </div>
         )}
 
-        {/* Jam IN & OUT */}
+        {/* Jam IN & OUT (auto dari shift, bisa diedit) */}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-700">Jam Kedatangan (IN)</label>
@@ -372,12 +459,15 @@ export default function ManualAttendanceInject() {
           </div>
         </div>
         <p className="text-[11px] text-gray-400 -mt-2">
-          Kosongkan salah satu jika hanya ingin menyuntik jam masuk saja atau jam pulang saja.
+          Jam IN/OUT otomatis terisi sesuai shift dan bisa diedit manual jika perlu.
         </p>
 
-        {/* Keterangan Lokasi */}
+        {/* Keterangan Lokasi (auto dari shift, bisa diedit) */}
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-gray-700">Keterangan / Lokasi</label>
+          <label className="block text-xs font-bold text-gray-700 flex items-center gap-1.5">
+            <MapPin size={13} className="text-rose-500" />
+            Lokasi / Outlet
+          </label>
           <input
             type="text"
             value={locationName}
