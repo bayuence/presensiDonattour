@@ -313,6 +313,9 @@ function createModelDelegate(modelName: string) {
       if (table === 'attendance' && data.timestamp === undefined) {
         data.timestamp = new Date();
       }
+      if (['schedule', 'overtime', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'user', 'division', 'location', 'shift'].includes(table) && data.createdAt === undefined) {
+        data.createdAt = new Date();
+      }
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       const vals = keys.map((k) => data[k]);
       const sql = `INSERT INTO \`${table}\` (${keys.map((k) => `\`${k}\``).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
