@@ -4,6 +4,18 @@ import './index.css'
 import App from './App.tsx'
 import { registerSW } from 'virtual:pwa-register'
 
+// Jika di-host di domain terpisah (mis. presensi.donattour.com), arahkan semua /api/* ke backend API
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+if (API_BASE) {
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof input === 'string' && input.startsWith('/api/')) {
+      return originalFetch(`${API_BASE}${input}`, init);
+    }
+    return originalFetch(input, init);
+  };
+}
+
 // Auto-update PWA: unduh versi baru segera dan muat ulang halaman secara otomatis
 const updateSW = registerSW({
   immediate: true,

@@ -2944,74 +2944,9 @@ app.get('/api/attendance/:userId', async (req, res) => {
 // NOTIFIKASI WHATSAPP - PENGAJUAN GANTI SHIFT
 // ═══════════════════════════════════════════════════════════════════════════════
 
-app.post('/api/notifications/send-shift-change', async (req, res) => {
-  const { userName, userDivision, currentShiftName, currentShiftTime, newShiftName, newShiftTime, requestDate, reason } = req.body;
-
-  const fonnteToken = process.env.FONNTE_TOKEN;
-  const fonnteTarget = process.env.FONNTE_TARGET;
-
-  if (!fonnteToken || !fonnteTarget) {
-    console.error('Missing FONNTE_TOKEN or FONNTE_TARGET');
-    return res.status(500).json({ success: false, error: 'Fonnte not configured' });
-  }
-
-  // Format pesan WhatsApp
-  const message = `📋 *Pengajuan Ganti Shift*
-
-• *Nama:* ${userName}
-• *Divisi:* ${userDivision}
-• *Tanggal:* ${requestDate}
-
-🔄 *Perubahan Shift:*
-• Shift Saat Ini: ${currentShiftName} (${currentShiftTime})
-• Shift Baru: ${newShiftName} (${newShiftTime})
-
-💬 *Alasan:*
-${reason}
-
-⏰ _Dikirim: ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })}_
-
-> _Sent via Presensi Donattour_`;
-
-  // Retry logic untuk Fonnte API
-  const sendWithRetry = async (attempt = 1): Promise<boolean> => {
-    try {
-      const response = await fetch('https://api.fonnte.com/send', {
-        method: 'POST',
-        headers: {
-          'Authorization': fonnteToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          target: fonnteTarget,
-          message: message,
-          countryCode: '62',
-        }),
-      });
-
-      const data = await response.json();
-      if (data.status === true || response.ok) {
-        console.log(`✅ Notifikasi shift change terkirim (attempt ${attempt})`);
-        return true;
-      } else {
-        throw new Error(data.reason || 'Fonnte API error');
-      }
-    } catch (error) {
-      console.error(`❌ Attempt ${attempt} failed:`, error);
-      if (attempt < 3) {
-        await new Promise(r => setTimeout(r, 1000 * attempt)); // Exponential backoff
-        return sendWithRetry(attempt + 1);
-      }
-      return false;
-    }
-  };
-
-  const success = await sendWithRetry();
-  if (success) {
-    res.json({ success: true, message: 'Notification sent' });
-  } else {
-    res.status(500).json({ success: false, error: 'Failed to send notification after 3 attempts' });
-  }
+app.post('/api/notifications/send-shift-change', async (_req, res) => {
+  // Sesuai aturan perusahaan: pengajuan ganti shift tidak dikirim ke grup/nomor WA (hanya telat & izin/sakit)
+  return res.json({ success: true, skipped: true, message: 'Notifikasi WA pengajuan ganti shift dinonaktifkan' });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
