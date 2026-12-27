@@ -27,7 +27,7 @@ export async function bridgeQuery<T = any>(sql: string, params: any[] = []): Pro
     throw new Error(`Bridge query non-JSON (${res.status}): ${text.slice(0, 200)}`);
   }
   if (!res.ok || !json.ok) {
-    throw new Error(json.error || `Bridge query failed (${res.status})`);
+    throw new Error(json.error || json.message || `Bridge query failed (${res.status})`);
   }
   return (json.rows || []) as T[];
 }
@@ -51,7 +51,7 @@ export async function bridgeExecute(sql: string, params: any[] = []): Promise<nu
     throw new Error(`Bridge execute non-JSON (${res.status}): ${text.slice(0, 200)}`);
   }
   if (!res.ok || !json.ok) {
-    throw new Error(json.error || `Bridge execute failed (${res.status})`);
+    throw new Error(json.error || json.message || `Bridge execute failed (${res.status})`);
   }
   return Number(json.affectedRows || 0);
 }
