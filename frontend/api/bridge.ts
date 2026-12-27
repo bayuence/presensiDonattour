@@ -14,11 +14,18 @@ export async function bridgeQuery<T = any>(sql: string, params: any[] = []): Pro
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       Authorization: `Bearer ${secret}`,
     },
     body: JSON.stringify({ sql, params: serializeParams(params), mode: 'select' }),
   });
-  const json: any = await res.json();
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`Bridge query non-JSON (${res.status}): ${text.slice(0, 200)}`);
+  }
   if (!res.ok || !json.ok) {
     throw new Error(json.error || `Bridge query failed (${res.status})`);
   }
@@ -31,11 +38,18 @@ export async function bridgeExecute(sql: string, params: any[] = []): Promise<nu
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       Authorization: `Bearer ${secret}`,
     },
     body: JSON.stringify({ sql, params: serializeParams(params), mode: 'execute' }),
   });
-  const json: any = await res.json();
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`Bridge execute non-JSON (${res.status}): ${text.slice(0, 200)}`);
+  }
   if (!res.ok || !json.ok) {
     throw new Error(json.error || `Bridge execute failed (${res.status})`);
   }
