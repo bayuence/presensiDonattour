@@ -310,7 +310,10 @@ function createModelDelegate(modelName: string) {
     async create(args: any = {}) {
       const data = { ...(args.data || {}) };
       if (!data.id) data.id = crypto.randomUUID();
-      const keys = Object.keys(data);
+      if (table === 'attendance' && data.timestamp === undefined) {
+        data.timestamp = new Date();
+      }
+      const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       const vals = keys.map((k) => data[k]);
       const sql = `INSERT INTO \`${table}\` (${keys.map((k) => `\`${k}\``).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
       await bridgeExecute(sql, vals);
