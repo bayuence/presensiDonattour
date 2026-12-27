@@ -8,7 +8,7 @@ import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
-import { isBridgeEnabled, createBridgePrisma } from './bridge';
+import { isBridgeEnabled, createBridgePrisma } from './bridge.js';
 
 // ─── Singleton Prisma / HTTPS Bridge — mencegah connection leak di Vercel serverless ───
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient; cache: Map<string, { data: any; exp: number }> };
