@@ -8,13 +8,16 @@ import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
+import { isBridgeEnabled, createBridgePrisma } from './bridge';
 
-// ─── Singleton Prisma — mencegah connection leak di Vercel serverless ───
+// ─── Singleton Prisma / HTTPS Bridge — mencegah connection leak di Vercel serverless ───
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient; cache: Map<string, { data: any; exp: number }> };
-const prisma = globalForPrisma.prisma ?? new PrismaClient({
-  log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
-});
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+const prisma: PrismaClient = isBridgeEnabled()
+  ? (createBridgePrisma() as unknown as PrismaClient)
+  : (globalForPrisma.prisma ?? new PrismaClient({
+      log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
+    }));
+if (!isBridgeEnabled() && process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
 // ─── In-memory cache sederhana (TTL 60 detik) ───
 if (!globalForPrisma.cache) globalForPrisma.cache = new Map();
