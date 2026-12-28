@@ -323,6 +323,24 @@ function createModelDelegate(modelName: string) {
       return this.findUnique({ where: { id: data.id }, include: args.include, select: args.select });
     },
 
+    async createMany(args: any = {}) {
+      const items = Array.isArray(args.data) ? args.data : [];
+      let count = 0;
+      for (const item of items) {
+        const data = { ...(item || {}) };
+        if (!data.id) data.id = crypto.randomUUID();
+        if (table === 'attendance' && data.timestamp === undefined) data.timestamp = new Date();
+        if (['schedule', 'overtime', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'user', 'division', 'location', 'shift'].includes(table) && data.createdAt === undefined) {
+          data.createdAt = new Date();
+        }
+        const keys = Object.keys(data).filter((k) => data[k] !== undefined);
+        const vals = keys.map((k) => data[k]);
+        const sql = `INSERT INTO \`${table}\` (${keys.map((k) => `\`${k}\``).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
+        count += await bridgeExecute(sql, vals);
+      }
+      return { count };
+    },
+
     async update(args: any = {}) {
       const data = { ...(args.data || {}) };
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
@@ -332,6 +350,31 @@ function createModelDelegate(modelName: string) {
       const sql = `UPDATE \`${table}\` SET ${keys.map((k) => `\`${k}\` = ?`).join(', ')}${whereSql ? ` WHERE ${whereSql}` : ''}`;
       await bridgeExecute(sql, params);
       return this.findFirst({ where: args.where, include: args.include, select: args.select });
+    },
+
+    async upsert(args: any = {}) {
+      const flatWhere: Record<string, any> = {};
+      for (const [k, v] of Object.entries(args.where || {})) {
+        if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+          Object.assign(flatWhere, v);
+        } else {
+          flatWhere[k] = v;
+        }
+      }
+      const existing = await this.findFirst({ where: flatWhere });
+      if (existing) {
+        return this.update({
+          where: { id: existing.id },
+          data: args.update || {},
+          include: args.include,
+          select: args.select,
+        });
+      }
+      return this.create({
+        data: args.create || {},
+        include: args.include,
+        select: args.select,
+      });
     },
 
     async updateMany(args: any = {}) {
