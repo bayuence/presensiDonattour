@@ -316,6 +316,9 @@ function createModelDelegate(modelName: string) {
       if (['schedule', 'overtime', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'user', 'division', 'location', 'shift'].includes(table) && data.createdAt === undefined) {
         data.createdAt = new Date();
       }
+      if (['leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+        data.updatedAt = new Date();
+      }
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       const vals = keys.map((k) => data[k]);
       const sql = `INSERT INTO \`${table}\` (${keys.map((k) => `\`${k}\``).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
@@ -343,6 +346,9 @@ function createModelDelegate(modelName: string) {
 
     async update(args: any = {}) {
       const data = { ...(args.data || {}) };
+      if (['leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+        data.updatedAt = new Date();
+      }
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       if (keys.length === 0) return this.findUnique({ where: args.where, include: args.include, select: args.select });
       const params = keys.map((k) => data[k]);
