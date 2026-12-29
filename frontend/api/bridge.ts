@@ -316,8 +316,15 @@ function createModelDelegate(modelName: string) {
       if (['schedule', 'overtime', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'user', 'division', 'location', 'shift'].includes(table) && data.createdAt === undefined) {
         data.createdAt = new Date();
       }
-      if (['leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+      if (['user', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
         data.updatedAt = new Date();
+      }
+      if (table === 'overtime' && data.status === undefined) data.status = 'approved';
+      if (table === 'leaverequest' && data.status === undefined) data.status = 'pending';
+      if (table === 'shiftchangerequest' && data.status === undefined) data.status = 'pending';
+      if (table === 'kontenrecord') {
+        if (data.isFyp === undefined) data.isFyp = false;
+        if (data.feeFyp === undefined) data.feeFyp = 0;
       }
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       const vals = keys.map((k) => data[k]);
@@ -346,8 +353,15 @@ function createModelDelegate(modelName: string) {
 
     async update(args: any = {}) {
       const data = { ...(args.data || {}) };
-      if (['leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+      if (['user', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
         data.updatedAt = new Date();
+      }
+      if (table === 'overtime' && data.status === undefined) data.status = 'approved';
+      if (table === 'leaverequest' && data.status === undefined) data.status = 'pending';
+      if (table === 'shiftchangerequest' && data.status === undefined) data.status = 'pending';
+      if (table === 'kontenrecord') {
+        if (data.isFyp === undefined) data.isFyp = false;
+        if (data.feeFyp === undefined) data.feeFyp = 0;
       }
       const keys = Object.keys(data).filter((k) => data[k] !== undefined);
       if (keys.length === 0) return this.findUnique({ where: args.where, include: args.include, select: args.select });
