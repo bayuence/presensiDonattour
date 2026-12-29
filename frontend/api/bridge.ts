@@ -316,7 +316,7 @@ function createModelDelegate(modelName: string) {
       if (['schedule', 'overtime', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'user', 'division', 'location', 'shift'].includes(table) && data.createdAt === undefined) {
         data.createdAt = new Date();
       }
-      if (['user', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+      if (['user', 'leaverequest', 'shiftchangerequest', 'feesettings'].includes(table) && data.updatedAt === undefined) {
         data.updatedAt = new Date();
       }
       if (table === 'overtime' && data.status === undefined) data.status = 'approved';
@@ -353,7 +353,7 @@ function createModelDelegate(modelName: string) {
 
     async update(args: any = {}) {
       const data = { ...(args.data || {}) };
-      if (['user', 'leaverequest', 'shiftchangerequest', 'kontenrecord', 'feesettings'].includes(table) && data.updatedAt === undefined) {
+      if (['user', 'leaverequest', 'shiftchangerequest', 'feesettings'].includes(table) && data.updatedAt === undefined) {
         data.updatedAt = new Date();
       }
       if (table === 'overtime' && data.status === undefined) data.status = 'approved';
