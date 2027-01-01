@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { User, Calendar, Shield, LogOut, Camera, Loader2, Building2, Edit2, X, Check } from 'lucide-react';
+import { User, Calendar, Shield, LogOut, Camera, Loader2, Building2, Edit2, X, Check, Phone } from 'lucide-react';
 
 const Profile = () => {
   const { user, logout, updateUser } = useAuth();
@@ -9,6 +9,9 @@ const Profile = () => {
   const [showDobModal, setShowDobModal] = useState(false);
   const [editingDob, setEditingDob] = useState('');
   const [isSavingDob, setIsSavingDob] = useState(false);
+  const [showPhoneModal, setShowPhoneModal] = useState(false);
+  const [editingPhone, setEditingPhone] = useState('');
+  const [isSavingPhone, setIsSavingPhone] = useState(false);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -99,6 +102,41 @@ const Profile = () => {
       alert('Terjadi kesalahan saat mengupdate tanggal lahir.');
     } finally {
       setIsSavingDob(false);
+    }
+  };
+
+  const openPhoneModal = () => {
+    setEditingPhone((user as any)?.phone || '');
+    setShowPhoneModal(true);
+  };
+
+  const handleSavePhone = async () => {
+    if (!user) return;
+    const cleaned = editingPhone.replace(/[^0-9]/g, '');
+    if (!cleaned.startsWith('08') || cleaned.length < 10 || cleaned.length > 15) {
+      alert('Nomor telepon harus diawali 08 (contoh: 081234567890).');
+      return;
+    }
+
+    setIsSavingPhone(true);
+    try {
+      const response = await fetch(`/api/users/${user.id}/phone`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleaned }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        updateUser(data.user);
+        setShowPhoneModal(false);
+      } else {
+        alert(data.error || 'Gagal mengupdate nomor telepon.');
+      }
+    } catch (error) {
+      console.error('Error updating phone:', error);
+      alert('Terjadi kesalahan saat mengupdate nomor telepon.');
+    } finally {
+      setIsSavingPhone(false);
     }
   };
 
@@ -214,6 +252,24 @@ const Profile = () => {
             </div>
           </div>
 
+          <div className="flex items-center gap-4 px-5 py-4">
+            <div className="w-9 h-9 rounded-xl bg-gray-100 flex items-center justify-center shrink-0">
+              <Phone size={16} className="text-gray-600" />
+            </div>
+            <div className="flex-1">
+              <p className="text-xs text-gray-400 font-medium">Nomor Telepon</p>
+              <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                {(user as any)?.phone || <span className="text-gray-400 font-normal">Belum diisi (contoh: 081234567890)</span>}
+              </p>
+            </div>
+            <button
+              onClick={openPhoneModal}
+              className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center shrink-0 transition-colors active:scale-95"
+            >
+              <Edit2 size={14} className="text-gray-600" />
+            </button>
+          </div>
+
         </div>
       </div>
 
@@ -270,6 +326,61 @@ const Profile = () => {
                     Simpan
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Phone Edit Modal */}
+      {showPhoneModal && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-gray-900">Edit Nomor Telepon</h3>
+              <button
+                onClick={() => setShowPhoneModal(false)}
+                className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition-colors"
+              >
+                <X size={18} className="text-gray-600" />
+              </button>
+            </div>
+            <div className="mb-5">
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                Nomor WhatsApp / Telepon
+              </label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={editingPhone}
+                onChange={(e) => setEditingPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSavePhone();
+                  }
+                }}
+                placeholder="Contoh: 081234567890"
+                className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900"
+              />
+              <p className="text-[11px] text-gray-400 mt-1.5">
+                Gunakan format awalan 08 (contoh: 081234567890).
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowPhoneModal(false)}
+                className="flex-1 py-3 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleSavePhone}
+                disabled={isSavingPhone}
+                className="flex-1 py-3 rounded-xl bg-gray-900 text-white text-sm font-semibold hover:bg-gray-800 disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                {isSavingPhone ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                Simpan
               </button>
             </div>
           </div>

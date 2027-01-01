@@ -165,6 +165,30 @@ app.put('/api/users/:id/photo', async (req, res) => {
   }
 });
 
+// PUT /api/users/:id/phone — update nomor telepon user (format 08...)
+app.put('/api/users/:id/phone', async (req, res) => {
+  const { id } = req.params;
+  const rawPhone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
+
+  if (!rawPhone || !rawPhone.startsWith('08') || rawPhone.length < 10 || rawPhone.length > 15) {
+    res.status(400).json({ success: false, error: 'Nomor telepon harus diawali 08 (contoh: 081234567890).' });
+    return;
+  }
+
+  try {
+    const updatedUser = await prisma.user.update({
+      where: { id },
+      data: { phone: rawPhone } as any,
+      include: { division: true },
+    });
+    invalidateCache('users:');
+    res.json({ success: true, user: updatedUser });
+  } catch (error) {
+    console.error('Error updating phone:', error);
+    res.status(500).json({ success: false, error: 'Gagal menyimpan nomor telepon.' });
+  }
+});
+
 // PUT /api/users/:id/dob — update tanggal lahir user
 app.put('/api/users/:id/dob', async (req, res) => {
   const { id } = req.params;
